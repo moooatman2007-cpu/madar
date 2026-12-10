@@ -565,7 +565,10 @@ class SupabasePaymentRepository(
         if (groupId.isBlank() || candidates.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("حدد طالبًا واحدًا على الأقل لديه مبلغ مستحق."))
         }
-        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {\n            return@withContext Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))\n        }\n        if (candidates.map { it.studentId }.distinct().size != candidates.size) {
+        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {
+            return@withContext Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
+        }
+        if (candidates.map { it.studentId }.distinct().size != candidates.size) {
             return@withContext Result.failure(IllegalArgumentException("تم تكرار طالب في قائمة التحصيل."))
         }
 
@@ -616,7 +619,7 @@ class SupabasePaymentRepository(
                     idempotencyKey = idem,
                     dueAmount = money(row.dueAmount),
                     amount = remaining,
-                    paymentMethod = "cash",
+                    paymentMethod = paymentMethod,
                     note = "تحصيل جماعي"
                 )
             }
