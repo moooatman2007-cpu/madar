@@ -111,12 +111,36 @@ class MockPaymentRepository(
         isPaid: Boolean,
         amount: Double
     ): Result<LessonPayment> {
-        if (!isPaid) {
-            return Result.failure(IllegalStateException("لا يمكن إلغاء دفعة مسجلة. استخدم سجل العمليات لمراجعة التحصيل."))
+        val existing = getPaymentForStudent(studentId, year, month)
+        val due = if (amount > 0) amount else existing?.amount ?: 0.0
+        if (due <= 0.0) {
+            return Result.failure(IllegalArgumentException("أدخل قيمة الاشتراك أولاً من شاشة الدفع."))
         }
-        val due = if (amount > 0) amount else getPaymentForStudent(studentId, year, month)?.amount ?: 0.0
-        val result = recordPayment(studentId, year, month, due, due, "cash")
-        return result.map { it.payment }
+        if (!isPaid) {
+            if ((existing?.paidAmount ?: 0.0) > 0.0001) {
+                return Result.failure(IllegalStateException("لا يمكن تحويل اشتراك به دفعات مسجلة إلى غير مدفوع أو حذف التحصيل."))
+            }
+            val now = System.currentTimeMillis()
+            val dueRecord = LessonPayment(
+                paymentId = existing?.paymentId ?: UUID.randomUUID().toString(),
+                studentId = studentId,
+                teacherId = existing?.teacherId ?: "mock-teacher-id",
+                year = year,
+                month = month,
+                amount = due,
+                paidAmount = 0.0,
+                isPaid = false,
+                paidAt = null,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            payments.update { old ->
+                old.filterNot { it.studentId == studentId && it.year == year && it.month == month } + dueRecord
+            }
+            return Result.success(dueRecord)
+        }
+        val remaining = (due - (existing?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+        return recordPayment(studentId, year, month, due, remaining, "cash").map { it.payment }
     }
 
     override suspend fun togglePaymentStatus(
