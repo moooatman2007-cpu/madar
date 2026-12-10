@@ -241,7 +241,7 @@ class SmartPaymentsViewModel(
         }
     }
 
-    fun recordSelected(rows: List<PaymentCollectionRow>) {
+    fun recordSelected(rows: List<PaymentCollectionRow>, paymentMethod: String) {
         if (mutableState.value.isSaving) return
         val selected = mutableState.value.selectedStudentIds
         val chosen = rows.filter { it.studentId in selected && it.remainingAmount > 0.0 }
@@ -255,7 +255,8 @@ class SmartPaymentsViewModel(
                 groupId = mutableState.value.selectedGroupId ?: "",
                 year = mutableState.value.year,
                 month = mutableState.value.month,
-                selectedRows = chosen
+                selectedRows = chosen,
+                paymentMethod = paymentMethod
             )
             mutableState.value = mutableState.value.copy(
                 isSaving = false,
@@ -341,6 +342,7 @@ fun SmartPaymentsScreen(
     var paymentTarget by remember { mutableStateOf<PaymentCollectionRow?>(null) }
     var duesDialog by remember { mutableStateOf(false) }
     var batchConfirm by remember { mutableStateOf(false) }
+    var batchPaymentMethod by remember { mutableStateOf("cash") }
     var overdueFilter by remember { mutableStateOf(false) }
     var saveReceipt by remember { mutableStateOf<PaymentReceipt?>(null) }
 
@@ -565,7 +567,7 @@ fun SmartPaymentsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.recordSelected(visibleRows)
+                        viewModel.recordSelected(visibleRows, batchPaymentMethod)
                         batchConfirm = false
                     },
                     enabled = !state.isSaving
