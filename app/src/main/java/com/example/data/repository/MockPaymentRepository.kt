@@ -96,6 +96,7 @@ class MockPaymentRepository(
             teacherId = payment.teacherId,
             studentId = studentId,
             monthlyPaymentId = payment.paymentId,
+            balanceAfter = (dueAmount - paidAmount).coerceAtLeast(0.0),
             year = year,
             month = month,
             amount = amount,
