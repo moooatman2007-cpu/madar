@@ -227,8 +227,6 @@ fun StudentDetailScreen(
                                     student = student,
                                     monthNameAr = uiState.monthNameAr,
                                     monthlyPayment = uiState.monthlyPayment,
-                                    isPaid = uiState.isPaymentPaid,
-                                    isToggling = uiState.isTogglingPayment,
                                     onNavigateMonth = viewModel::navigateMonth,
                                     onOpenCollection = onNavigateToPaymentManagement
                                 )
