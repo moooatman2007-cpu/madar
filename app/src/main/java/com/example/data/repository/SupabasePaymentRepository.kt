@@ -295,8 +295,61 @@ class SupabasePaymentRepository(
         }
 
         if (remoteRows != null) {
+            val localPayments = paymentDao?.getPaymentsByMonthSync(teacherId, year, month).orEmpty().associateBy { it.studentId }
+            val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
+            val localStudentsById = localStudents.associateBy { it.studentId }
+            val localTransactions = transactionDao?.getForPeriod(teacherId, year, month).orEmpty().groupBy { it.studentId }
+
+            val mergedRows = remoteRows.map { remote ->
+                val cachedPayment = localPayments[remote.studentId]
+                val cachedTransactions = localTransactions[remote.studentId].orEmpty()
+                val due = maxOf(remote.dueAmount, cachedPayment?.amount ?: 0.0)
+                val paid = maxOf(remote.paidAmount, cachedPayment?.paidAmount ?: 0.0)
+                val remaining = money((due - paid).coerceAtLeast(0.0))
+                remote.copy(
+                    dueAmount = due,
+                    paidAmount = paid,
+                    remainingAmount = remaining,
+                    paymentStatus = when {
+                        due > 0.0 && remaining <= 0.0 -> "PAID"
+                        paid > 0.0 -> "PARTIAL"
+                        else -> "UNPAID"
+                    },
+                    transactionCount = maxOf(remote.transactionCount, cachedTransactions.size),
+                    transactionTotal = maxOf(remote.transactionTotal, cachedTransactions.sumOf { it.transactionAmount })
+                )
+            }.toMutableList()
+
+            val remoteStudentIds = remoteRows.map { it.studentId }.toSet()
+            localStudents.filter { it.studentId !in remoteStudentIds }.forEach { student ->
+                val payment = localPayments[student.studentId]
+                val due = payment?.amount ?: 0.0
+                val paid = payment?.paidAmount ?: 0.0
+                mergedRows += PaymentCollectionRow(
+                    monthlyPaymentId = payment?.paymentId,
+                    teacherId = teacherId,
+                    studentId = student.studentId,
+                    fullName = student.fullName,
+                    studentCode = student.studentCode,
+                    gradeId = student.gradeId,
+                    groupId = student.groupId,
+                    year = year,
+                    month = month,
+                    dueAmount = due,
+                    paidAmount = paid,
+                    remainingAmount = (due - paid).coerceAtLeast(0.0),
+                    paymentStatus = when {
+                        due > 0.0 && paid >= due -> "PAID"
+                        paid > 0.0 -> "PARTIAL"
+                        else -> "UNPAID"
+                    },
+                    transactionCount = localTransactions[student.studentId].orEmpty().size,
+                    transactionTotal = localTransactions[student.studentId].orEmpty().sumOf { it.transactionAmount }
+                )
+            }
+
             if (com.example.data.auth.AccountSessionManager.isSessionActive(teacherId)) {
-                paymentDao?.upsertPayments(remoteRows.map { row ->
+                paymentDao?.upsertPayments(mergedRows.filter { it.hasDue }.map { row ->
                     PaymentEntity(
                         paymentId = row.monthlyPaymentId ?: "${row.studentId}_${year}_${month}",
                         studentId = row.studentId,
@@ -311,7 +364,7 @@ class SupabasePaymentRepository(
                     )
                 })
             }
-            return@withContext remoteRows
+            return@withContext mergedRows
         }
 
         val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
@@ -366,9 +419,9 @@ class SupabasePaymentRepository(
             ?.map { it.toReceipt(isPendingSync = true) }.orEmpty()
         if (remote == null) return@withContext local.sortedByDescending { it.paidAt }
 
-        val merged = (remote + local).associateBy { it.transactionId }.values
+        val remoteIds = remote.map { it.transactionId }.toSet()
+        (remote + local.filterNot { it.transactionId in remoteIds })
             .sortedByDescending { it.paidAt }
-        merged
     }
 
     override suspend fun setGroupMonthlyDues(
