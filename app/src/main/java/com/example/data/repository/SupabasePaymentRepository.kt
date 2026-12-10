@@ -126,7 +126,8 @@ class SupabasePaymentRepository : PaymentRepository {
                         operation.entityType == "PAYMENT_TRANSACTION" &&
                             operation.entityId == "${studentId}:${year}:${month}" ||
                         operation.entityType == "PAYMENT" &&
-                            (operation.entityId == "${studentId}_${year}_${month}" ||
+                            (operation.entityId == "${studentId}:${year}:${month}" ||
+                                operation.entityId == "${studentId}_${year}_${month}" ||
                                 operation.entityId == cached?.paymentId)
                     }
                 if (hasPending && cached != null) return@withContext cached
