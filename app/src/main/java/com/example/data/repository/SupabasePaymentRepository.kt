@@ -193,7 +193,7 @@ class SupabasePaymentRepository : PaymentRepository {
         try {
             val response = client.postgrest.rpc(
                 "set_monthly_payment_dues",
-                json.encodeToJsonElement(RecordLessonPaymentRequest.serializer(), request).jsonObject
+                json.encodeToJsonElement(SetMonthlyPaymentDuesRequest.serializer(), request).jsonObject
             ).decodeSingle<SetMonthlyPaymentDuesResponse>()
 
             val remotePayments = client.postgrest["lesson_payments"].select {
@@ -313,7 +313,7 @@ class SupabasePaymentRepository : PaymentRepository {
         try {
             val response = client.postgrest.rpc(
                 "record_lesson_payment_batch",
-                json.encodeToJsonElement(RecordLessonPaymentRequest.serializer(), request).jsonObject
+                json.encodeToJsonElement(RecordLessonPaymentBatchRequest.serializer(), request).jsonObject
             ).decodeSingle<RecordLessonPaymentBatchResponse>()
             if (response.results.size != items.size || response.transactionCount != items.size) {
                 return@withContext Result.failure(
