@@ -146,18 +146,34 @@ object PaymentReceiptPdfGenerator {
             textSize = size
             this.color = color
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
         }
-        val width = (PAGE_WIDTH - MARGIN * 2).coerceAtLeast(1)
+        val left: Float
+        val width: Int
+        val alignment: Layout.Alignment
+        when {
+            center -> {
+                left = MARGIN.toFloat()
+                width = PAGE_WIDTH - MARGIN * 2
+                alignment = Layout.Alignment.ALIGN_CENTER
+            }
+            x >= PAGE_WIDTH / 2f -> {
+                left = MARGIN.toFloat()
+                width = (x - MARGIN).toInt().coerceAtLeast(1)
+                alignment = Layout.Alignment.ALIGN_NORMAL
+            }
+            else -> {
+                left = x
+                width = (PAGE_WIDTH - MARGIN - x).toInt().coerceAtLeast(1)
+                alignment = Layout.Alignment.ALIGN_OPPOSITE
+            }
+        }
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(alignment)
             .setTextDirection(TextDirectionHeuristics.RTL)
             .setIncludePad(false)
             .build()
         canvas.save()
-        val left = if (center) (PAGE_WIDTH - width) / 2f else if (x < PAGE_WIDTH / 2f) MARGIN.toFloat() else MARGIN.toFloat()
-        val top = baselineY - size - 4f
-        canvas.translate(left, top)
+        canvas.translate(left, baselineY - size - 4f)
         layout.draw(canvas)
         canvas.restore()
     }
