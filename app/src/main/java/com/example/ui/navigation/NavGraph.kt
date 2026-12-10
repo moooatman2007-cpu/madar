@@ -535,6 +535,9 @@ fun MainAppNavigation(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToEdit = { id ->
                         navController.navigate(Screen.EditStudent.createRoute(id))
+                    },
+                    onNavigateToPaymentManagement = {
+                        navController.navigate(Screen.SmartPayments.route)
                     }
                 )
             }
