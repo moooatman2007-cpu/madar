@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.Locale
+import java.time.YearMonth
 import kotlin.math.round
 
 class SupabasePaymentRepository(
@@ -344,7 +345,8 @@ class SupabasePaymentRepository(
                         else -> "UNPAID"
                     },
                     transactionCount = localTransactions[student.studentId].orEmpty().size,
-                    transactionTotal = localTransactions[student.studentId].orEmpty().sumOf { it.transactionAmount }
+                    transactionTotal = localTransactions[student.studentId].orEmpty().sumOf { it.transactionAmount },
+                    isOverdue = YearMonth.of(year, month).isBefore(YearMonth.now()) && due > paid
                 )
             }
 
@@ -390,7 +392,8 @@ class SupabasePaymentRepository(
                     due > 0.0 && paid >= due -> "PAID"
                     paid > 0.0 -> "PARTIAL"
                     else -> "UNPAID"
-                }
+                },
+                isOverdue = YearMonth.of(year, month).isBefore(YearMonth.now()) && due > paid
             )
         }
     }
