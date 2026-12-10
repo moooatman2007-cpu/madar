@@ -7,10 +7,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.annotation.Config
 
+@Implements(PdfDocument::class)
+class ShadowPaymentPdfDocument {
+    @Implementation
+    fun __constructor__() {}
+
+    @Implementation
+    fun startPage(pageInfo: PdfDocument.PageInfo): PdfDocument.Page {
+        val bitmap = Bitmap.createBitmap(pageInfo.pageWidth, pageInfo.pageHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val constructor = PdfDocument.Page::class.java.getDeclaredConstructor(Canvas::class.java, PdfDocument.PageInfo::class.java)
+        constructor.isAccessible = true
+        return constructor.newInstance(canvas, pageInfo)
+    }
+
+    @Implementation
+    fun finishPage(page: PdfDocument.Page) {}
+
+    @Implementation
+    fun writeTo(outputStream: OutputStream) {
+        outputStream.write("%PDF-1.4 test receipt".toByteArray())
+    }
+
+    @Implementation
+    fun close() {}
+}
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], shadows = [ShadowPaymentPdfDocument::class])
 class PaymentReceiptPdfGeneratorTest {
 
     @Test
