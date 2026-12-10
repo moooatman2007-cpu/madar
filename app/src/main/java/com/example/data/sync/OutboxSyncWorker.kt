@@ -108,9 +108,26 @@ class OutboxSyncWorker(
                 continue
             }
 
-            // Entity-level dependency barrier: if an earlier operation on this entity failed, defer later operations
+            // Entity-level dependency barrier: if an earlier operation on this entity failed, defer later operations.
             if (blockedEntities.contains(entityKey)) {
                 continue
+            }
+
+            // A queued payment references a student row. Never let its RPC overtake a failed
+            // offline student insert/update; retry it after the student dependency succeeds.
+            if (op.entityType.equals("PAYMENT_TRANSACTION", ignoreCase = true) &&
+                op.operationType.equals("RPC", ignoreCase = true)
+            ) {
+                val paymentRequest = runCatching {
+                    json.decodeFromString<RecordLessonPaymentRequest>(op.payload)
+                }.getOrElse {
+                    dao.updateOperation(op.copy(status = "FAILED", lastError = "Invalid queued payment payload"))
+                    blockedEntities.add(entityKey)
+                    continue
+                }
+                if (blockedEntities.contains("STUDENT:${paymentRequest.studentId}")) {
+                    continue
+                }
             }
 
             if (op.teacherId != null && op.teacherId != teacherId) {
