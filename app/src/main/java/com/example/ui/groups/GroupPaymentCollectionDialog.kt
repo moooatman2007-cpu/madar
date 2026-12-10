@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -35,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,21 +42,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import com.example.core.model.BatchPaymentItem
 import com.example.core.model.Group
-import com.example.core.model.MonthlyPaymentDueItem
+import com.example.core.model.PaymentCollectionRow
+import com.example.core.model.Student
 import com.example.data.repository.RepositoryProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
-
-private data class GroupPaymentStudentRow(
-    val id: String,
-    val name: String,
-    val due: Double,
-    val paid: Double
-)
 
 @Composable
 fun GroupPaymentCollectionDialog(
@@ -67,60 +60,78 @@ fun GroupPaymentCollectionDialog(
 ) {
     val studentRepository = RepositoryProvider.studentRepository
     val paymentRepository = RepositoryProvider.paymentRepository
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val dueInputs = remember(group.id) { mutableStateMapOf<String, String>() }
+    val scope = rememberCoroutineScope()
     val amountInputs = remember(group.id) { mutableStateMapOf<String, String>() }
     val selectedStudents = remember(group.id) { mutableStateMapOf<String, Boolean>() }
-    var rows by remember(group.id) { mutableStateOf<List<GroupPaymentStudentRow>>(emptyList()) }
+    var students by remember(group.id) { mutableStateOf<List<Student>>(emptyList()) }
+    var rows by remember(group.id) { mutableStateOf<List<PaymentCollectionRow>>(emptyList()) }
     var month by remember { mutableStateOf(LocalDate.now().monthValue) }
     var year by remember { mutableStateOf(LocalDate.now().year) }
+    var dueAmountInput by remember(group.id) { mutableStateOf("") }
+    var paymentMethod by remember(group.id) { mutableStateOf("cash") }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var isReportMode by remember { mutableStateOf(initialReportMode) }
-    var paymentMethod by remember { mutableStateOf("cash") }
     var error by remember { mutableStateOf<String?>(null) }
-    var reportDetails by remember { mutableStateOf<List<com.example.core.model.PaymentCollectionDetail>>(emptyList()) }
-    var reportSummary by remember { mutableStateOf<List<com.example.core.model.PaymentCollectionSummary>>(emptyList()) }
+
+    suspend fun reload() {
+        val activeStudents = studentRepository.getStudents().first()
+            .filter { it.groupId == group.id && it.gradeId == group.gradeId && it.deletedAt == null }
+            .sortedBy { it.fullName }
+        val collectionRows = paymentRepository.getCollectionDetails(year, month)
+            .filter { it.groupId == group.id }
+            .associateBy { it.studentId }
+
+        students = activeStudents
+        rows = activeStudents.map { student ->
+            collectionRows[student.studentId] ?: PaymentCollectionRow(
+                teacherId = student.teacherId.orEmpty(),
+                studentId = student.studentId,
+                fullName = student.fullName,
+                studentCode = student.studentCode,
+                gradeId = student.gradeId,
+                gradeName = "",
+                groupId = group.id,
+                groupName = group.name,
+                year = year,
+                month = month,
+                dueAmount = 0.0,
+                paidAmount = 0.0,
+                remainingAmount = 0.0,
+                paymentStatus = "UNPAID"
+            )
+        }
+        rows.forEach { row ->
+            selectedStudents[row.studentId] = false
+            amountInputs[row.studentId] = money(row.remainingAmount)
+        }
+        val knownDues = rows.map { it.dueAmount }.filter { it > 0.0 }.distinct()
+        if (dueAmountInput.isBlank() && knownDues.size == 1) {
+            dueAmountInput = money(knownDues.single())
+        }
+    }
 
     LaunchedEffect(group.id, year, month) {
         isLoading = true
         error = null
         try {
-            val students = studentRepository.getStudents().first()
-                .filter { it.groupId == group.id && it.gradeId == group.gradeId && it.deletedAt == null }
-                .sortedBy { it.fullName }
-            val payments = paymentRepository.getMonthlyPaymentsList(year, month).associateBy { it.studentId }
-            rows = students.map { student ->
-                val payment = payments[student.studentId]
-                val due = payment?.amount ?: 0.0
-                val paid = payment?.paidAmount ?: 0.0
-                if (!dueInputs.containsKey(student.studentId)) {
-                    dueInputs[student.studentId] = if (due > 0.0) money(due) else ""
-                } else if (due > 0.0) {
-                    dueInputs[student.studentId] = money(due)
-                }
-                amountInputs[student.studentId] = money((due - paid).coerceAtLeast(0.0))
-                selectedStudents[student.studentId] = false
-                GroupPaymentStudentRow(student.studentId, student.fullName, due, paid)
-            }
-            if (students.size > 500) {
-                error = "المجموعة تضم أكثر من 500 طالب؛ قسّم التحصيل إلى مجموعات أصغر."
-            }
+            reload()
+            if (students.size > 500) error = "المجموعة تضم أكثر من 500 طالب؛ قسّم المجموعة قبل التحصيل."
         } catch (exception: Exception) {
-            error = exception.message ?: "تعذر تحميل طلاب المجموعة والمدفوعات."
+            error = exception.message ?: "تعذر تحميل طلاب المجموعة ومدفوعاتهم."
         } finally {
             isLoading = false
         }
     }
 
-    LaunchedEffect(isReportMode, group.id, year, month) {
-        if (isReportMode) {
-            reportSummary = paymentRepository.getPaymentCollectionSummary(year, month, group.id)
-            reportDetails = paymentRepository.getPaymentCollectionDetails(year, month, group.id)
-        }
-    }
-
-    val selectedCount = rows.count { selectedStudents[it.id] == true }
+    val selectedCount = rows.count { selectedStudents[it.studentId] == true }
+    val totalDue = rows.sumOf { it.dueAmount }
+    val totalPaid = rows.sumOf { it.paidAmount }
+    val totalRemaining = rows.sumOf { it.remainingAmount }
+    val fullyPaidCount = rows.count { it.paymentStatus == "PAID" || (it.dueAmount > 0.0 && it.remainingAmount <= 0.001) }
+    val partiallyPaidCount = rows.count { it.paymentStatus == "PARTIAL" || (it.paidAmount > 0.0 && it.remainingAmount > 0.001) }
+    val unpaidCount = rows.count { it.dueAmount > 0.0 && it.paidAmount <= 0.0 }
+    val overdueCount = rows.count { it.isOverdue }
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -132,16 +143,12 @@ fun GroupPaymentCollectionDialog(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = {
-                            if (month == 1) { month = 12; year-- } else month--
-                        },
+                        onClick = { if (month == 1) { month = 12; year-- } else month--; error = null },
                         enabled = !isSaving
                     ) { Icon(Icons.Default.ArrowBack, contentDescription = "الشهر السابق") }
                     Text("${monthLabel(month)} $year", style = MaterialTheme.typography.titleSmall)
                     IconButton(
-                        onClick = {
-                            if (month == 12) { month = 1; year++ } else month++
-                        },
+                        onClick = { if (month == 12) { month = 1; year++ } else month++; error = null },
                         enabled = !isSaving
                     ) { Icon(Icons.Default.ArrowForward, contentDescription = "الشهر التالي") }
                     Spacer(Modifier.weight(1f))
@@ -153,53 +160,47 @@ fun GroupPaymentCollectionDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 470.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isLoading) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        CircularProgressIndicator()
-                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
                 } else if (isReportMode) {
-                    val summary = reportSummary.firstOrNull()
-                    if (summary == null) {
-                        Text("لا توجد مستحقات مسجلة لهذه المجموعة في الشهر المحدد.")
-                    } else {
-                        Text("عدد الطلاب: ${summary.studentsCount}")
-                        Text("إجمالي المستحق: ${money(summary.totalDue)} ج.م")
-                        Text("إجمالي المحصل: ${money(summary.totalPaid)} ج.م")
-                        Text("إجمالي المتبقي: ${money(summary.totalRemaining)} ج.م")
-                        Text("مسدد بالكامل: ${summary.fullyPaidCount}   جزئي: ${summary.partiallyPaidCount}")
-                        Text("غير مسدد: ${summary.unpaidCount}   متأخر: ${summary.overdueCount}")
-                    }
-                    reportDetails.forEach { detail ->
+                    Text("عدد الطلاب: ${rows.size}")
+                    Text("إجمالي المستحق: ${money(totalDue)} ج.م")
+                    Text("إجمالي المحصل: ${money(totalPaid)} ج.م")
+                    Text("إجمالي المتبقي: ${money(totalRemaining)} ج.م")
+                    Text("مسدد بالكامل: $fullyPaidCount • جزئي: $partiallyPaidCount")
+                    Text("غير مسدد: $unpaidCount • متأخر: $overdueCount")
+                    rows.forEach { row ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(detail.fullName, fontWeight = FontWeight.Bold)
-                                Text("المستحق ${money(detail.dueAmount)} | المدفوع ${money(detail.paidAmount)}")
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(row.fullName, fontWeight = FontWeight.Bold)
+                                Text("المستحق ${money(row.dueAmount)} • المدفوع ${money(row.paidAmount)}")
                                 Text(
-                                    "المتبقي ${money(detail.remainingAmount)} ج.م" +
-                                        if (detail.isOverdue) " • متأخر" else "",
-                                    color = if (detail.isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                    "المتبقي ${money(row.remainingAmount)} ج.م" + if (row.isOverdue) " • متأخر" else "",
+                                    color = if (row.isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                                 )
-                                if (detail.hasLedgerMismatch || detail.hasLegacyStatusMismatch) {
-                                    Text(
-                                        "يحتاج هذا السجل إلى مراجعة تاريخية.",
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                if (row.hasLedgerMismatch || row.hasLegacyStatusMismatch) {
+                                    Text("يوجد اختلاف بين سجل الدفعات والحالة القديمة؛ يلزم مراجعة.", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
                     }
                 } else {
-                    Text("أدخل المستحق الشهري لكل طالب. حدّد فقط الطلاب الذين دفعوا الآن.")
+                    Text("قيمة الاشتراك الشهري تطبق على جميع طلاب المجموعة. بعد حفظها، حدد الطلاب الذين دفعوا فقط.")
+                    OutlinedTextField(
+                        value = dueAmountInput,
+                        onValueChange = { dueAmountInput = it; error = null },
+                        label = { Text("المستحق الشهري لكل طالب") },
+                        suffix = { Text("ج.م") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Text(
                         "طلاب المجموعة: ${rows.size} • المحدد للتحصيل: $selectedCount",
                         style = MaterialTheme.typography.labelLarge,
@@ -207,21 +208,21 @@ fun GroupPaymentCollectionDialog(
                     )
                     Text("طريقة الدفع للدفعات المحددة", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("cash" to "نقدي", "bank_transfer" to "تحويل", "mobile_wallet" to "محفظة").forEach { (value, label) ->
-                            TextButton(
-                                onClick = { paymentMethod = value },
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = if (paymentMethod == value) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            ) { Text(if (paymentMethod == value) "✓ $label" else label) }
-                        }
+                        listOf("cash" to "نقدي", "bank_transfer" to "تحويل", "mobile_wallet" to "محفظة", "other" to "أخرى")
+                            .forEach { (value, label) ->
+                                TextButton(
+                                    onClick = { paymentMethod = value },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        contentColor = if (paymentMethod == value) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                ) { Text(if (paymentMethod == value) "✓ $label" else label) }
+                            }
                     }
-                    rows.forEach { student ->
-                        val dueText = dueInputs[student.id].orEmpty()
-                        val due = parseMoney(dueText)
-                        val paid = student.paid
-                        val remaining = ((due ?: student.due) - paid).coerceAtLeast(0.0)
+                    rows.forEach { row ->
+                        val due = parseMoney(dueAmountInput) ?: row.dueAmount
+                        val alreadyPaid = row.paidAmount
+                        val remaining = (due - alreadyPaid).coerceAtLeast(0.0)
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -230,38 +231,22 @@ fun GroupPaymentCollectionDialog(
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
-                                        checked = selectedStudents[student.id] == true,
-                                        onCheckedChange = { selectedStudents[student.id] = it },
-                                        enabled = remaining > 0.0001
+                                        checked = selectedStudents[row.studentId] == true,
+                                        onCheckedChange = { selectedStudents[row.studentId] = it },
+                                        enabled = remaining > 0.001
                                     )
                                     Column(Modifier.weight(1f)) {
-                                        Text(student.name, fontWeight = FontWeight.SemiBold)
+                                        Text(row.fullName, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            "مدفوع سابقًا: ${money(paid)} • متبقي: ${money(remaining)} ج.م",
+                                            "مدفوع سابقًا: ${money(alreadyPaid)} • متبقي: ${money(remaining)} ج.م",
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
                                 }
-                                OutlinedTextField(
-                                    value = dueText,
-                                    onValueChange = {
-                                        dueInputs[student.id] = it
-                                        val newDue = parseMoney(it)
-                                        if (selectedStudents[student.id] == true && newDue != null) {
-                                            amountInputs[student.id] = money((newDue - student.paid).coerceAtLeast(0.0))
-                                        }
-                                        error = null
-                                    },
-                                    label = { Text("المستحق الشهري") },
-                                    suffix = { Text("ج.م") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (selectedStudents[student.id] == true) {
+                                if (selectedStudents[row.studentId] == true) {
                                     OutlinedTextField(
-                                        value = amountInputs[student.id].orEmpty(),
-                                        onValueChange = { amountInputs[student.id] = it; error = null },
+                                        value = amountInputs[row.studentId].orEmpty(),
+                                        onValueChange = { amountInputs[row.studentId] = it; error = null },
                                         label = { Text("المبلغ المحصل الآن") },
                                         suffix = { Text("ج.م") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -273,61 +258,73 @@ fun GroupPaymentCollectionDialog(
                         }
                     }
                 }
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             if (!isReportMode) {
                 Button(
-                    enabled = !isLoading && !isSaving && rows.isNotEmpty() && rows.size <= 500,
+                    enabled = !isLoading && !isSaving && students.isNotEmpty() && students.size <= 500,
                     onClick = {
-                        val dues = rows.map { student ->
-                            val due = parseMoney(dueInputs[student.id].orEmpty())
-                            if (due == null || due <= 0.0) {
-                                error = "أدخل قيمة مستحق صحيحة لكل طالب قبل الحفظ."
+                        val due = parseMoney(dueAmountInput)
+                        if (due == null || due <= 0.0) {
+                            error = "أدخل قيمة اشتراك صحيحة أكبر من صفر."
+                            return@Button
+                        }
+                        val selectedRows = rows.filter { selectedStudents[it.studentId] == true }.map { row ->
+                            val remaining = (due - row.paidAmount).coerceAtLeast(0.0)
+                            val requested = parseMoney(amountInputs[row.studentId].orEmpty())
+                            if (requested == null || requested <= 0.0 || requested > remaining + 0.001) {
+                                error = "راجع مبلغ التحصيل للطالب ${row.fullName}؛ لا يمكن أن يتجاوز المتبقي."
                                 return@Button
                             }
-                            MonthlyPaymentDueItem(student.id, due)
+                            row.copy(dueAmount = due, remainingAmount = requested)
                         }
-                        val selected = rows.filter { selectedStudents[it.id] == true }.map { student ->
-                            val due = parseMoney(dueInputs[student.id].orEmpty()) ?: 0.0
-                            val amount = parseMoney(amountInputs[student.id].orEmpty()) ?: 0.0
-                            if (amount <= 0.0 || amount > (due - student.paid).coerceAtLeast(0.0) + 0.0001) {
-                                error = "راجع مبلغ التحصيل للطالب ${student.name}؛ يجب ألا يتجاوز المتبقي."
-                                return@Button
-                            }
-                            BatchPaymentItem(student.id, due, amount, paymentMethod)
-                        }
+
                         isSaving = true
                         error = null
                         scope.launch {
                             try {
-                                val dueResult = paymentRepository.setMonthlyPaymentDues(group.id, year, month, dues)
-                                if (dueResult.isFailure) {
-                                    error = dueResult.exceptionOrNull()?.message ?: "تعذر حفظ المستحقات."
+                                val duesResult = paymentRepository.setGroupMonthlyDues(
+                                    groupId = group.id,
+                                    groupName = group.name,
+                                    gradeName = "",
+                                    students = students,
+                                    year = year,
+                                    month = month,
+                                    dueAmount = due
+                                )
+                                if (duesResult.isFailure) {
+                                    error = duesResult.exceptionOrNull()?.message ?: "تعذر حفظ مستحقات المجموعة."
                                     return@launch
                                 }
-                                if (selected.isEmpty()) {
-                                    onSaved("تم حفظ مستحقات ${dues.size} طالبًا دون تسجيل دفعات.")
-                                    onDismiss()
+                                if (selectedRows.isEmpty()) {
+                                    onSaved("تم حفظ المستحقات لـ ${students.size} طالبًا.")
+                                    reload()
                                     return@launch
                                 }
-                                val result = paymentRepository.recordBatchPayments(group.id, year, month, selected)
+                                val result = paymentRepository.recordGroupPayments(
+                                    groupId = group.id,
+                                    year = year,
+                                    month = month,
+                                    selectedRows = selectedRows,
+                                    paymentMethod = paymentMethod
+                                )
                                 if (result.isFailure) {
                                     error = result.exceptionOrNull()?.message ?: "تعذر تسجيل التحصيل الجماعي."
+                                    reload()
                                     return@launch
                                 }
-                                val batch = result.getOrThrow()
+                                val receipts = result.getOrThrow()
+                                val total = receipts.sumOf { it.transactionAmount }
                                 onSaved(
-                                    if (batch.queuedOffline) {
-                                        "تم حفظ ${batch.transactionCount} دفعة محليًا، وستتم مزامنتها عند عودة الإنترنت."
+                                    if (receipts.any { it.isPendingSync }) {
+                                        "تم حفظ ${receipts.size} دفعة محليًا بإجمالي ${money(total)} ج.م، وستتم المزامنة تلقائيًا."
                                     } else {
-                                        "تم تسجيل ${batch.transactionCount} دفعة بإجمالي ${money(batch.totalCollected)} ج.م."
+                                        "تم تسجيل ${receipts.size} دفعة بإجمالي ${money(total)} ج.م."
                                     }
                                 )
-                                onDismiss()
+                                reload()
                             } finally {
                                 isSaving = false
                             }
