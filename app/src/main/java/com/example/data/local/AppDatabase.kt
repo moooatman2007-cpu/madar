@@ -14,13 +14,14 @@ import com.example.data.local.entity.*
         RecitationEntity::class,
         ExamEntity::class,
         PaymentEntity::class,
+        PaymentTransactionEntity::class,
         OutboxEntity::class,
         GradeEntity::class,
         HomeworkEntity::class,
         GroupEntity::class,
         GroupDayEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,6 +30,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recitationDao(): RecitationDao
     abstract fun examDao(): ExamDao
     abstract fun paymentDao(): PaymentDao
+    abstract fun paymentTransactionDao(): PaymentTransactionDao
     abstract fun outboxDao(): OutboxDao
     abstract fun gradeDao(): GradeDao
     abstract fun homeworkDao(): HomeworkDao
@@ -36,6 +38,32 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun groupDayDao(): GroupDayDao
 
     companion object {
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `payments` ADD COLUMN `paid_amount` REAL NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `payments` SET `paid_amount` = CASE WHEN `is_paid` = 1 THEN `amount` ELSE 0 END")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `payment_transactions` (
+                        `transaction_id` TEXT NOT NULL,
+                        `teacher_id` TEXT NOT NULL,
+                        `student_id` TEXT NOT NULL,
+                        `monthly_payment_id` TEXT NOT NULL,
+                        `organization_id` TEXT,
+                        `year` INTEGER NOT NULL,
+                        `month` INTEGER NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `payment_method` TEXT NOT NULL,
+                        `note` TEXT,
+                        `idempotency_key` TEXT NOT NULL,
+                        `paid_at` TEXT NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`transaction_id`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_payment_transactions_teacher_id_student_id_year_month_paid_at` ON `payment_transactions` (`teacher_id`, `student_id`, `year`, `month`, `paid_at`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_payment_transactions_teacher_id_idempotency_key` ON `payment_transactions` (`teacher_id`, `idempotency_key`)")
+            }
+        }
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
