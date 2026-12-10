@@ -11,6 +11,7 @@ data class SupabaseLessonPaymentDto(
     @SerialName("year") val year: Int,
     @SerialName("month") val month: Int,
     @SerialName("amount") val amount: Double = 0.0,
+    @SerialName("paid_amount") val paidAmount: Double = 0.0,
     @SerialName("is_paid") val isPaid: Boolean = false,
     @SerialName("paid_at") val paidAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
@@ -24,6 +25,7 @@ data class SupabaseLessonPaymentDto(
             year = year,
             month = month,
             amount = amount,
+            paidAmount = paidAmount,
             isPaid = isPaid,
             paidAt = paidAt,
             createdAt = parseIsoToMillis(createdAt),
@@ -50,11 +52,19 @@ data class LessonPayment(
     val year: Int,
     val month: Int,
     val amount: Double = 0.0,
+    val paidAmount: Double = 0.0,
     val isPaid: Boolean = false,
     val paidAt: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val remainingAmount: Double get() = (amount - paidAmount).coerceAtLeast(0.0)
+    val paymentStatus: String get() = when {
+        amount > 0.0 && paidAmount >= amount -> "PAID"
+        paidAmount > 0.0 -> "PARTIAL"
+        else -> "UNPAID"
+    }
+}
 
 private fun parseIsoToMillis(isoString: String?): Long {
     if (isoString.isNullOrBlank()) return System.currentTimeMillis()
