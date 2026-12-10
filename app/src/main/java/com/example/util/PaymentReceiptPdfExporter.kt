@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfDocument
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.PaymentReceipt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -19,7 +20,8 @@ data class PaymentReceiptPdfData(
     val teacherName: String,
     val transaction: LessonPaymentTransaction,
     val dueAmount: Double,
-    val currentRemainingAmount: Double
+    val currentRemainingAmount: Double,
+    val officialReceipt: PaymentReceipt? = null
 )
 
 object PaymentReceiptPdfExporter {
@@ -65,7 +67,7 @@ object PaymentReceiptPdfExporter {
                 }
 
                 canvas.drawText("إيصال تحصيل - منصة مدار", PAGE_WIDTH / 2f, 82f, title)
-                canvas.drawText("رقم الإيصال: ${data.transaction.transactionId}", 535f, 135f, heading)
+                canvas.drawText("رقم الإيصال: ${data.officialReceipt?.receiptNumber ?: data.transaction.transactionId}", 535f, 135f, heading)
                 canvas.drawText("اسم الطالب: ${data.studentName}", 535f, 175f, heading)
                 canvas.drawText("اسم المدرس: ${data.teacherName.ifBlank { "مدرس مدار" }}", 535f, 205f, heading)
                 canvas.drawText("الفترة: ${data.transaction.month}/${data.transaction.year}", 535f, 235f, heading)
@@ -85,14 +87,15 @@ object PaymentReceiptPdfExporter {
                     y += 42f
                 }
                 row("قيمة الدفعة الحالية", money(data.transaction.amount) + " ج.م")
-                row("إجمالي المستحق الشهري", money(data.dueAmount) + " ج.م")
-                val paidToDate = data.transaction.balanceAfter?.let { (data.dueAmount - it).coerceAtLeast(0.0) }
+                row("إجمالي المستحق الشهري", money(data.officialReceipt?.dueAmount ?: data.dueAmount) + " ج.م")
+                val paidToDate = data.officialReceipt?.totalPaidToDate
+                    ?: data.transaction.balanceAfter?.let { ((data.officialReceipt?.dueAmount ?: data.dueAmount) - it).coerceAtLeast(0.0) }
                 row("إجمالي المدفوع حتى هذا الإيصال", paidToDate?.let { money(it) + " ج.م" } ?: "غير متاح")
                 row(
                     "المتبقي بعد هذه الدفعة (وقت التحصيل)",
-                    data.transaction.balanceAfter?.let { money(it) + " ج.م" } ?: "غير متاح"
+                    (data.officialReceipt?.balanceAfter ?: data.transaction.balanceAfter)?.let { money(it) + " ج.م" } ?: "غير متاح"
                 )
-                row("المتبقي الحالي", money(data.currentRemainingAmount) + " ج.م")
+                row("المتبقي الحالي", money(data.officialReceipt?.currentRemainingAmount ?: data.currentRemainingAmount) + " ج.م")
                 row("طريقة الدفع", method)
 
                 if (!data.transaction.note.isNullOrBlank()) {
