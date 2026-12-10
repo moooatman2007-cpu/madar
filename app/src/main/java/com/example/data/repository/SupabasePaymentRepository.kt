@@ -589,6 +589,7 @@ class SupabasePaymentRepository : PaymentRepository {
                     teacherId = teacherId,
                     studentId = studentId,
                     monthlyPaymentId = localPayment.paymentId,
+                    balanceAfter = (dueAmount - totalPaid).coerceAtLeast(0.0),
                     year = year,
                     month = month,
                     amount = amount,
