@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 class MockPaymentRepository(
@@ -16,6 +18,7 @@ class MockPaymentRepository(
 
     private val payments = MutableStateFlow(initialPayments)
     private val transactions = MutableStateFlow<List<LessonPaymentTransaction>>(emptyList())
+    private val ledgerMutex = Mutex()
 
     override fun getMonthlyPayments(year: Int, month: Int): Flow<List<LessonPayment>> =
         payments.asStateFlow().map { list -> list.filter { it.year == year && it.month == month } }
@@ -42,33 +45,34 @@ class MockPaymentRepository(
         amount: Double,
         paymentMethod: String,
         note: String?
-    ): Result<RecordLessonPaymentResult> {
+    ): Result<RecordLessonPaymentResult> = ledgerMutex.withLock {
         if (studentId.isBlank() || year < 2020 || month !in 1..12) {
-            return Result.failure(IllegalArgumentException("بيانات الطالب أو الفترة المالية غير صحيحة."))
+            return@withLock Result.failure(IllegalArgumentException("بيانات الطالب أو الفترة المالية غير صحيحة."))
         }
         if (!dueAmount.isFinite() || dueAmount <= 0.0 || !amount.isFinite() || amount <= 0.0) {
-            return Result.failure(IllegalArgumentException("قيمة الاشتراك والدفعة يجب أن تكون أكبر من صفر."))
+            return@withLock Result.failure(IllegalArgumentException("قيمة الاشتراك والدفعة يجب أن تكون أكبر من صفر."))
         }
         if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {
-            return Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
+            return@withLock Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
         }
         if ((note?.length ?: 0) > 500) {
-            return Result.failure(IllegalArgumentException("الملاحظات أطول من الحد المسموح."))
+            return@withLock Result.failure(IllegalArgumentException("الملاحظات أطول من الحد المسموح."))
         }
 
-        val old = getPaymentForStudent(studentId, year, month)
+        val old = payments.value.find { it.studentId == studentId && it.year == year && it.month == month }
         if (old != null && old.amount != dueAmount && old.paidAmount > dueAmount) {
-            return Result.failure(IllegalArgumentException("لا يمكن تخفيض المستحق إلى أقل من إجمالي ما تم تحصيله."))
+            return@withLock Result.failure(IllegalArgumentException("لا يمكن تخفيض المستحق إلى أقل من إجمالي ما تم تحصيله."))
         }
         val paidSoFar = old?.paidAmount ?: 0.0
         val remaining = (dueAmount - paidSoFar).coerceAtLeast(0.0)
         if (amount > remaining + 0.0001) {
-            return Result.failure(IllegalArgumentException("مبلغ الدفعة أكبر من المتبقي المستحق."))
+            return@withLock Result.failure(IllegalArgumentException("مبلغ الدفعة أكبر من المتبقي المستحق."))
         }
 
         val now = System.currentTimeMillis()
         val transactionId = UUID.randomUUID().toString()
         val idempotencyKey = UUID.randomUUID().toString()
+        val paidAt = java.time.OffsetDateTime.now().toString()
         val paidAmount = paidSoFar + amount
         val payment = LessonPayment(
             paymentId = old?.paymentId ?: UUID.randomUUID().toString(),
@@ -79,7 +83,7 @@ class MockPaymentRepository(
             amount = dueAmount,
             paidAmount = paidAmount,
             isPaid = paidAmount + 0.0001 >= dueAmount,
-            paidAt = if (paidAmount + 0.0001 >= dueAmount) java.time.OffsetDateTime.now().toString() else null,
+            paidAt = if (paidAmount + 0.0001 >= dueAmount) paidAt else null,
             createdAt = old?.createdAt ?: now,
             updatedAt = now
         )
@@ -94,14 +98,14 @@ class MockPaymentRepository(
             paymentMethod = paymentMethod,
             note = note?.trim()?.takeIf { it.isNotEmpty() },
             idempotencyKey = idempotencyKey,
-            paidAt = java.time.OffsetDateTime.now().toString(),
+            paidAt = paidAt,
             createdAt = now
         )
         payments.update { oldList ->
             oldList.filterNot { it.studentId == studentId && it.year == year && it.month == month } + payment
         }
         transactions.update { it + transaction }
-        return Result.success(RecordLessonPaymentResult(payment, transaction, queuedOffline = false))
+        Result.success(RecordLessonPaymentResult(payment, transaction, queuedOffline = false))
     }
 
     override suspend fun setPaymentStatus(
