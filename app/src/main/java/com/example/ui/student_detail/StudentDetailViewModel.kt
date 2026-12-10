@@ -13,6 +13,7 @@ import com.example.core.model.Grade
 import com.example.core.model.Homework
 import com.example.core.model.HomeworkStatus
 import com.example.core.model.LessonPayment
+import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.Recitation
 import com.example.core.model.RecitationSummary
 import com.example.core.model.Student
@@ -79,6 +80,7 @@ data class StudentDetailUiState(
 
     // Payment State
     val monthlyPayment: LessonPayment? = null,
+    val paymentTransactions: List<LessonPaymentTransaction> = emptyList(),
     val isPaymentPaid: Boolean = false,
     val isTogglingPayment: Boolean = false,
 
@@ -459,9 +461,11 @@ class StudentDetailViewModel(
                 // Load Monthly Payment
                 launch {
                     val payment = paymentRepository.getPaymentForStudent(studentId, year, month)
+                    val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
                     _uiState.update {
                         it.copy(
                             monthlyPayment = payment,
+                            paymentTransactions = transactions,
                             isPaymentPaid = payment?.isPaid ?: false
                         )
                     }
@@ -470,48 +474,54 @@ class StudentDetailViewModel(
         }
     }
 
+    /** Legacy overview action now opens the ledger instead of reversing an immutable payment. */
     fun toggleMonthlyPayment() {
+        _uiState.update { it.copy(selectedTab = StudentDetailTab.PAYMENTS) }
+        viewModelScope.launch {
+            _events.emit(StudentDetailEvent.ShowMessage("سجل التحصيل وإضافة الدفعات متاحان من تبويب الدفع الشهري."))
+        }
+    }
+
+    fun recordPayment(dueAmount: Double, amount: Double, paymentMethod: String, note: String?) {
         if (_uiState.value.isTogglingPayment) return
         val studentId = _uiState.value.student?.studentId ?: return
         val year = _uiState.value.selectedYear
         val month = _uiState.value.selectedMonth
-        val oldPayment = _uiState.value.monthlyPayment
-        val oldIsPaid = _uiState.value.isPaymentPaid
-
-        val newIsPaid = !oldIsPaid
-
-        // Optimistic UI update
-        _uiState.update {
-            it.copy(
-                isPaymentPaid = newIsPaid,
-                isTogglingPayment = true
-            )
-        }
+        _uiState.update { it.copy(isTogglingPayment = true) }
 
         viewModelScope.launch {
-            val result = paymentRepository.togglePaymentStatus(studentId, year, month)
-            if (result.isSuccess) {
-                val updatedPayment = result.getOrNull()
-                _uiState.update {
-                    it.copy(
-                        monthlyPayment = updatedPayment,
-                        isPaymentPaid = updatedPayment?.isPaid ?: newIsPaid,
-                        isTogglingPayment = false
-                    )
+            try {
+                val result = paymentRepository.recordPayment(
+                    studentId = studentId,
+                    year = year,
+                    month = month,
+                    dueAmount = dueAmount,
+                    amount = amount,
+                    paymentMethod = paymentMethod,
+                    note = note
+                )
+                if (result.isSuccess) {
+                    val saved = result.getOrThrow()
+                    val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
+                    _uiState.update {
+                        it.copy(
+                            monthlyPayment = saved.payment,
+                            paymentTransactions = transactions,
+                            isPaymentPaid = saved.payment.isPaid
+                        )
+                    }
+                    val message = if (saved.queuedOffline) {
+                        "تم حفظ الدفعة محليًا بأمان، وستتم مزامنتها عند عودة الإنترنت."
+                    } else {
+                        "تم تسجيل الدفعة بنجاح. المتبقي: ${String.format(java.util.Locale.US, "%.2f", saved.payment.remainingAmount)}"
+                    }
+                    _events.emit(StudentDetailEvent.ShowMessage(message))
+                } else {
+                    val errorMessage = result.exceptionOrNull()?.message ?: "تعذر تسجيل الدفعة."
+                    _events.emit(StudentDetailEvent.ShowMessage(errorMessage))
                 }
-                val statusStr = if (updatedPayment?.isPaid == true) "مدفوع" else "غير مدفوع"
-                _events.emit(StudentDetailEvent.ShowMessage("تم تحديث حالة الدفع إلى $statusStr"))
-            } else {
-                // Rollback on failure
-                _uiState.update {
-                    it.copy(
-                        monthlyPayment = oldPayment,
-                        isPaymentPaid = oldIsPaid,
-                        isTogglingPayment = false
-                    )
-                }
-                val errorMsg = result.exceptionOrNull()?.message ?: "فشل تحديث حالة الدفع"
-                _events.emit(StudentDetailEvent.ShowMessage(errorMsg))
+            } finally {
+                _uiState.update { it.copy(isTogglingPayment = false) }
             }
         }
     }
