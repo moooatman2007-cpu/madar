@@ -555,7 +555,8 @@ class SupabasePaymentRepository(
         groupId: String,
         year: Int,
         month: Int,
-        selectedRows: List<PaymentCollectionRow>
+        selectedRows: List<PaymentCollectionRow>,
+        paymentMethod: String
     ): Result<List<PaymentReceipt>> = withContext(Dispatchers.IO) {
         val user = client.auth.currentUserOrNull()
         val teacherId = SupabaseClientProvider.mockTeacherId ?: user?.id
@@ -564,7 +565,7 @@ class SupabasePaymentRepository(
         if (groupId.isBlank() || candidates.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("حدد طالبًا واحدًا على الأقل لديه مبلغ مستحق."))
         }
-        if (candidates.map { it.studentId }.distinct().size != candidates.size) {
+        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {\n            return@withContext Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))\n        }\n        if (candidates.map { it.studentId }.distinct().size != candidates.size) {
             return@withContext Result.failure(IllegalArgumentException("تم تكرار طالب في قائمة التحصيل."))
         }
 
@@ -602,7 +603,7 @@ class SupabasePaymentRepository(
                     totalPaidToDate = totalPaid,
                     currentRemainingAmount = 0.0,
                     balanceAfter = 0.0,
-                    paymentMethod = "cash",
+                    paymentMethod = paymentMethod,
                     note = "تحصيل جماعي",
                     paidAt = paidAt,
                     createdAt = paidAt,
