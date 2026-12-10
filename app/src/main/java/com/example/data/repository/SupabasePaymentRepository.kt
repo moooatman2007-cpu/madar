@@ -8,6 +8,7 @@ import com.example.core.model.RecordLessonPaymentResponse
 import com.example.core.model.RecordLessonPaymentResult
 import com.example.core.model.SupabaseLessonPaymentDto
 import com.example.core.model.SupabaseLessonPaymentTransactionDto
+import com.example.core.model.UpsertLessonPaymentRequest
 import com.example.data.SupabaseClientProvider
 import com.example.data.auth.AccountSessionManager
 import com.example.data.local.DatabaseProvider
@@ -258,14 +259,83 @@ class SupabasePaymentRepository : PaymentRepository {
         month: Int,
         isPaid: Boolean,
         amount: Double
-    ): Result<LessonPayment> {
-        if (!isPaid) {
-            return Result.failure(IllegalStateException("لا يمكن إلغاء دفعة مسجلة؛ استخدم سجل التحصيل لمراجعة العمليات."))
-        }
+    ): Result<LessonPayment> = withContext(Dispatchers.IO) {
+        val teacherId = currentTeacherId()
+            ?: return@withContext Result.failure(IllegalStateException("انتهت الجلسة، يرجى تسجيل الدخول مجددًا."))
         val current = getPaymentForStudent(studentId, year, month)
         val due = if (amount > 0.0) amount else current?.amount ?: 0.0
-        val remaining = (due - (current?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
-        return recordPayment(studentId, year, month, due, remaining, "cash").map { it.payment }
+        if (!isPaid && (current?.paidAmount ?: 0.0) > MONEY_EPSILON) {
+            return@withContext Result.failure(IllegalStateException("لا يمكن تحويل اشتراك به دفعات مسجلة إلى غير مدفوع أو حذف التحصيل."))
+        }
+        if (due <= 0.0 || !due.isFinite()) {
+            return@withContext Result.failure(IllegalArgumentException("أدخل قيمة الاشتراك أولاً من شاشة الدفع."))
+        }
+        if (isPaid) {
+            val remaining = (due - (current?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+            return@withContext recordPayment(studentId, year, month, due, remaining, "cash")
+                .map { it.payment }
+        }
+
+        val db = runCatching { DatabaseProvider.getDatabase() }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("قاعدة البيانات المحلية غير جاهزة."))
+        val now = System.currentTimeMillis()
+        val request = UpsertLessonPaymentRequest(
+            teacherId = teacherId,
+            studentId = studentId,
+            year = year,
+            month = month,
+            amount = due,
+            paidAmount = 0.0,
+            isPaid = false,
+            paidAt = null
+        )
+        try {
+            val dto = client.postgrest["lesson_payments"].upsert(request) {
+                onConflict = "student_id,year,month"
+                select()
+            }.decodeSingle<SupabaseLessonPaymentDto>()
+            val payment = dto.toLessonPayment()
+            db.paymentDao().upsertSinglePayment(payment.toEntity())
+            Result.success(payment)
+        } catch (error: Exception) {
+            if (!isNetworkFailure(error)) return@withContext Result.failure(error)
+            val local = LessonPayment(
+                paymentId = current?.paymentId ?: "$LOCAL_PAYMENT_PREFIX$teacherId:$studentId:$year:$month",
+                studentId = studentId,
+                teacherId = teacherId,
+                year = year,
+                month = month,
+                amount = due,
+                paidAmount = 0.0,
+                isPaid = false,
+                paidAt = null,
+                createdAt = current?.createdAt ?: now,
+                updatedAt = now
+            )
+            val written = AccountSessionManager.runIfSessionActive(teacherId) {
+                db.withTransaction {
+                    db.paymentDao().upsertSinglePayment(local.toEntity())
+                    db.outboxDao().insertOperation(
+                        OutboxEntity(
+                            id = UUID.randomUUID().toString(),
+                            operationType = "UPSERT",
+                            entityType = "PAYMENT",
+                            entityId = "$studentId:$year:$month",
+                            payload = json.encodeToString(UpsertLessonPaymentRequest.serializer(), request),
+                            createdAt = now,
+                            status = "PENDING",
+                            teacherId = teacherId
+                        )
+                    )
+                }
+                true
+            }
+            if (written == null) {
+                return@withContext Result.failure(IllegalStateException("انتهت الجلسة، لم يتم حفظ قيمة الاشتراك."))
+            }
+            OutboxSyncScheduler.scheduleSync()
+            Result.success(local)
+        }
     }
 
     override suspend fun togglePaymentStatus(
