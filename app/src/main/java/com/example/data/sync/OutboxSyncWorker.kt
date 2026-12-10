@@ -5,7 +5,10 @@ import android.util.Log
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import androidx.room.withTransaction
 import com.example.core.model.InsertStudentRequest
+import com.example.core.model.RecordLessonPaymentRequest
+import com.example.core.model.RecordLessonPaymentResponse
 import com.example.core.model.SoftDeleteStudentRequest
 import com.example.core.model.Student
 import com.example.core.model.SupabaseGroupDayDto
@@ -406,6 +409,29 @@ class OutboxSyncWorker(
                         client.postgrest["lesson_payments"].upsert(req) {
                             onConflict = "student_id,year,month"
                         }
+                    }
+                }
+            }
+            "PAYMENT_TRANSACTION" -> {
+                if (opType != "RPC") {
+                    throw IllegalArgumentException("Unsupported payment transaction operation: $opType")
+                }
+                val request = json.decodeFromString<RecordLessonPaymentRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
+                    throw IllegalStateException("Tenant isolation mismatch in payment transaction payload")
+                }
+                val response = client.postgrest.rpc("record_lesson_payment", request)
+                    .decodeAs<RecordLessonPaymentResponse>()
+                val teacherId = op.teacherId ?: request.teacherId
+                if (com.example.data.auth.AccountSessionManager.isSessionActive(teacherId) && db != null) {
+                    val payment = response.payment.toLessonPayment()
+                    val transaction = response.transaction.toDomain()
+                    db.withTransaction {
+                        db.paymentDao().deleteForStudentPeriod(
+                            teacherId, request.studentId, request.year, request.month
+                        )
+                        db.paymentDao().upsertSinglePayment(payment.toEntity())
+                        db.paymentTransactionDao().upsert(transaction.toEntity())
                     }
                 }
             }
