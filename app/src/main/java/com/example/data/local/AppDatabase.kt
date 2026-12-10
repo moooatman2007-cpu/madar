@@ -49,6 +49,8 @@ abstract class AppDatabase : RoomDatabase() {
                         `student_id` TEXT NOT NULL,
                         `monthly_payment_id` TEXT NOT NULL,
                         `organization_id` TEXT,
+                        `collection_batch_id` TEXT,
+                        `balance_after` REAL,
                         `year` INTEGER NOT NULL,
                         `month` INTEGER NOT NULL,
                         `amount` REAL NOT NULL,
@@ -62,6 +64,7 @@ abstract class AppDatabase : RoomDatabase() {
                 """.trimIndent())
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_payment_transactions_teacher_id_student_id_year_month_paid_at` ON `payment_transactions` (`teacher_id`, `student_id`, `year`, `month`, `paid_at`)")
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_payment_transactions_teacher_id_idempotency_key` ON `payment_transactions` (`teacher_id`, `idempotency_key`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_payment_transactions_teacher_id_collection_batch_id` ON `payment_transactions` (`teacher_id`, `collection_batch_id`)")
             }
         }
         val MIGRATION_6_7 = object : Migration(6, 7) {
