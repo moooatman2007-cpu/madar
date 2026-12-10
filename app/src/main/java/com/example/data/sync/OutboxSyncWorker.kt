@@ -5,15 +5,7 @@ import android.util.Log
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import androidx.room.withTransaction
 import com.example.core.model.InsertStudentRequest
-import com.example.core.model.RecordLessonPaymentRequest
-import com.example.core.model.RecordLessonPaymentResponse
-import com.example.core.model.SupabaseLessonPaymentDto
-import com.example.core.model.SetMonthlyPaymentDuesResponse
-import com.example.core.model.SetMonthlyPaymentDuesRequest
-import com.example.core.model.RecordLessonPaymentBatchResponse
-import com.example.core.model.RecordLessonPaymentBatchRequest
 import com.example.core.model.SoftDeleteStudentRequest
 import com.example.core.model.Student
 import com.example.core.model.SupabaseGroupDayDto
@@ -32,7 +24,6 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 
 class OutboxSyncWorker(
     context: Context,
@@ -114,51 +105,9 @@ class OutboxSyncWorker(
                 continue
             }
 
-            // Entity-level dependency barrier: if an earlier operation on this entity failed, defer later operations.
+            // Entity-level dependency barrier: if an earlier operation on this entity failed, defer later operations
             if (blockedEntities.contains(entityKey)) {
                 continue
-            }
-
-            // Queued payment writes depend on the group and student records being present remotely.
-            // Defer them when an earlier offline create/update for those records failed.
-            when (op.entityType.uppercase()) {
-                "PAYMENT_TRANSACTION" -> {
-                    val request = runCatching {
-                        json.decodeFromString<RecordLessonPaymentRequest>(op.payload)
-                    }.getOrNull()
-                    if (request == null) {
-                        dao.updateOperation(op.copy(status = "FAILED", lastError = "Invalid queued payment payload"))
-                        blockedEntities.add(entityKey)
-                        continue
-                    }
-                    if (blockedEntities.contains("STUDENT:${request.studentId}")) continue
-                }
-                "PAYMENT_BATCH" -> {
-                    val request = runCatching {
-                        json.decodeFromString<RecordLessonPaymentBatchRequest>(op.payload)
-                    }.getOrNull()
-                    if (request == null) {
-                        dao.updateOperation(op.copy(status = "FAILED", lastError = "Invalid queued payment batch payload"))
-                        blockedEntities.add(entityKey)
-                        continue
-                    }
-                    val dependencyFailed = blockedEntities.contains("GROUP:${request.groupId}") ||
-                        request.items.any { blockedEntities.contains("STUDENT:${it.studentId}") }
-                    if (dependencyFailed) continue
-                }
-                "PAYMENT_DUES" -> {
-                    val request = runCatching {
-                        json.decodeFromString<SetMonthlyPaymentDuesRequest>(op.payload)
-                    }.getOrNull()
-                    if (request == null) {
-                        dao.updateOperation(op.copy(status = "FAILED", lastError = "Invalid queued payment dues payload"))
-                        blockedEntities.add(entityKey)
-                        continue
-                    }
-                    val dependencyFailed = blockedEntities.contains("GROUP:${request.groupId}") ||
-                        request.items.any { blockedEntities.contains("STUDENT:${it.studentId}") }
-                    if (dependencyFailed) continue
-                }
             }
 
             if (op.teacherId != null && op.teacherId != teacherId) {
@@ -450,6 +399,37 @@ class OutboxSyncWorker(
                     }
                 }
             }
+            "PAYMENT_TRANSACTION" -> {
+                if (opType != "INSERT") {
+                    throw IllegalArgumentException("Unsupported payment transaction operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.RecordLessonPaymentRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId) || request.transactionId != entityId) {
+                    throw IllegalStateException("Payment transaction outbox identity mismatch")
+                }
+                // Stable transaction and idempotency IDs make WorkManager retries safe.
+                client.postgrest.rpc("record_lesson_payment", request)
+            }
+            "PAYMENT_BATCH" -> {
+                if (opType != "BATCH") {
+                    throw IllegalArgumentException("Unsupported payment batch operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.RecordLessonPaymentBatchRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId) || request.batchId != entityId) {
+                    throw IllegalStateException("Payment batch outbox identity mismatch")
+                }
+                client.postgrest.rpc("record_lesson_payment_batch", request)
+            }
+            "PAYMENT_DUES" -> {
+                if (opType != "SET") {
+                    throw IllegalArgumentException("Unsupported monthly dues operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.SetMonthlyPaymentDuesRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
+                    throw IllegalStateException("Monthly dues outbox tenant mismatch")
+                }
+                client.postgrest.rpc("set_monthly_payment_dues", request)
+            }
             "PAYMENT" -> {
                 when (opType) {
                     "UPSERT" -> {
@@ -457,85 +437,6 @@ class OutboxSyncWorker(
                         client.postgrest["lesson_payments"].upsert(req) {
                             onConflict = "student_id,year,month"
                         }
-                    }
-                }
-            }
-            "PAYMENT_TRANSACTION" -> {
-                if (opType != "RPC") {
-                    throw IllegalArgumentException("Unsupported payment transaction operation: $opType")
-                }
-                val request = json.decodeFromString<RecordLessonPaymentRequest>(op.payload)
-                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
-                    throw IllegalStateException("Tenant isolation mismatch in payment transaction payload")
-                }
-                val response = client.postgrest.rpc(
-                    "record_lesson_payment",
-                    json.encodeToJsonElement(RecordLessonPaymentRequest.serializer(), request).jsonObject
-                ).decodeSingle<RecordLessonPaymentResponse>()
-                val teacherId = op.teacherId ?: request.teacherId
-                if (com.example.data.auth.AccountSessionManager.isSessionActive(teacherId) && db != null) {
-                    val payment = response.payment.toLessonPayment()
-                    val transaction = response.transaction.toDomain()
-                    db.withTransaction {
-                        db.paymentDao().deleteForStudentPeriod(
-                            teacherId, request.studentId, request.year, request.month
-                        )
-                        db.paymentDao().upsertSinglePayment(payment.toEntity())
-                        db.paymentTransactionDao().upsert(transaction.toEntity())
-                    }
-                }
-            }
-            "PAYMENT_BATCH" -> {
-                if (opType != "RPC") throw IllegalArgumentException("Unsupported payment batch operation: $opType")
-                val request = json.decodeFromString<RecordLessonPaymentBatchRequest>(op.payload)
-                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
-                    throw IllegalStateException("Tenant isolation mismatch in payment batch payload")
-                }
-                val response = client.postgrest.rpc(
-                    "record_lesson_payment_batch",
-                    json.encodeToJsonElement(RecordLessonPaymentBatchRequest.serializer(), request).jsonObject
-                ).decodeSingle<RecordLessonPaymentBatchResponse>()
-                if (response.results.size != request.items.size ||
-                    response.transactionCount != request.items.size
-                ) {
-                    throw IllegalStateException("Server did not confirm every transaction in the payment batch")
-                }
-                val activeTeacherId = op.teacherId ?: request.teacherId
-                if (com.example.data.auth.AccountSessionManager.isSessionActive(activeTeacherId) && db != null) {
-                    val payments = response.results.map { it.payment.toLessonPayment() }
-                    val transactions = response.results.map { it.transaction.toDomain() }
-                    db.withTransaction {
-                        request.items.forEach { item ->
-                            db.paymentDao().deleteForStudentPeriod(
-                                activeTeacherId, item.studentId, request.year, request.month
-                            )
-                        }
-                        db.paymentDao().upsertPayments(payments.map { it.toEntity() })
-                        db.paymentTransactionDao().upsertAll(transactions.map { it.toEntity() })
-                    }
-                }
-            }
-            "PAYMENT_DUES" -> {
-                if (opType != "RPC") throw IllegalArgumentException("Unsupported payment dues operation: $opType")
-                val request = json.decodeFromString<SetMonthlyPaymentDuesRequest>(op.payload)
-                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
-                    throw IllegalStateException("Tenant isolation mismatch in payment dues payload")
-                }
-                client.postgrest.rpc(
-                    "set_monthly_payment_dues",
-                    json.encodeToJsonElement(SetMonthlyPaymentDuesRequest.serializer(), request).jsonObject
-                ).decodeSingle<SetMonthlyPaymentDuesResponse>()
-                val activeTeacherId = op.teacherId ?: request.teacherId
-                if (com.example.data.auth.AccountSessionManager.isSessionActive(activeTeacherId) && db != null) {
-                    val payments = client.postgrest["lesson_payments"].select {
-                        filter {
-                            eq("teacher_id", activeTeacherId)
-                            eq("year", request.year)
-                            eq("month", request.month)
-                        }
-                    }.decodeList<SupabaseLessonPaymentDto>().map { it.toLessonPayment() }
-                    db.withTransaction {
-                        db.paymentDao().upsertPayments(payments.map { it.toEntity() })
                     }
                 }
             }

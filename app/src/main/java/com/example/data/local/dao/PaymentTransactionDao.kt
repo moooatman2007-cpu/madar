@@ -8,13 +8,17 @@ import com.example.data.local.entity.PaymentTransactionEntity
 
 @Dao
 interface PaymentTransactionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(transaction: PaymentTransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(transactions: List<PaymentTransactionEntity>)
+
     @Query("""
         SELECT * FROM payment_transactions
-        WHERE teacher_id = :teacherId
-          AND student_id = :studentId
-          AND year = :year
-          AND month = :month
-        ORDER BY paid_at DESC, created_at DESC
+        WHERE teacher_id = :teacherId AND student_id = :studentId
+          AND year = :year AND month = :month
+        ORDER BY paid_at DESC
     """)
     suspend fun getForStudentPeriod(
         teacherId: String,
@@ -23,14 +27,19 @@ interface PaymentTransactionDao {
         month: Int
     ): List<PaymentTransactionEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(transaction: PaymentTransactionEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(transactions: List<PaymentTransactionEntity>)
+    @Query("""
+        SELECT * FROM payment_transactions
+        WHERE teacher_id = :teacherId AND year = :year AND month = :month
+        ORDER BY paid_at DESC
+    """)
+    suspend fun getForPeriod(
+        teacherId: String,
+        year: Int,
+        month: Int
+    ): List<PaymentTransactionEntity>
 
     @Query("DELETE FROM payment_transactions WHERE teacher_id = :teacherId")
-    suspend fun deleteByTeacher(teacherId: String)
+    suspend fun deleteForTeacher(teacherId: String)
 
     @Query("DELETE FROM payment_transactions")
     suspend fun clearAll()

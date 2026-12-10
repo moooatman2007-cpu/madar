@@ -48,7 +48,7 @@ object DatabaseProvider {
             db.recitationDao().deleteRecitationsByTeacher(teacherId)
             db.examDao().deleteExamsByTeacher(teacherId)
             db.paymentDao().deletePaymentsByTeacher(teacherId)
-            db.paymentTransactionDao().deleteByTeacher(teacherId)
+            db.paymentTransactionDao().deleteForTeacher(teacherId)
             db.homeworkDao().deleteHomeworkByTeacher(teacherId)
             db.gradeDao().deleteGradesByTeacher(teacherId)
             db.groupDao().deleteGroupsByTeacher(teacherId)

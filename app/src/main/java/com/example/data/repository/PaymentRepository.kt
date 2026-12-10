@@ -1,80 +1,64 @@
 package com.example.data.repository
 
 import com.example.core.model.LessonPayment
-import com.example.core.model.LessonPaymentTransaction
-import com.example.core.model.PaymentCollectionSummary
-import com.example.core.model.PaymentCollectionDetail
+import com.example.core.model.PaymentCollectionRow
 import com.example.core.model.PaymentReceipt
-import com.example.core.model.MonthlyPaymentDueItem
-import com.example.core.model.BatchPaymentItem
-import com.example.core.model.BatchPaymentResult
-import com.example.core.model.SetMonthlyPaymentDuesResponse
-import com.example.core.model.RecordLessonPaymentResult
+import com.example.core.model.Student
 import kotlinx.coroutines.flow.Flow
 
 interface PaymentRepository {
+    /**
+     * Observes/fetches all payments for all students of the current teacher for a specific month and year in a single query.
+     */
     fun getMonthlyPayments(year: Int, month: Int): Flow<List<LessonPayment>>
-    suspend fun getMonthlyPaymentsList(year: Int, month: Int): List<LessonPayment>
-    suspend fun getPaymentForStudent(studentId: String, year: Int, month: Int): LessonPayment?
 
-    /** Records one cash/bank/wallet transaction without overwriting earlier payments. */
-    suspend fun recordPayment(
-        studentId: String,
+    /**
+     * Direct suspend function to fetch all payments for the month in one single query.
+     */
+    suspend fun getMonthlyPaymentsList(year: Int, month: Int): List<LessonPayment>
+
+
+    /** Reads the secured collection detail view for a teacher and period. */
+    suspend fun getCollectionDetails(year: Int, month: Int): List<PaymentCollectionRow> = emptyList()
+
+    /** Reads immutable payment receipts for one student and period. */
+    suspend fun getReceipts(studentId: String, year: Int, month: Int): List<PaymentReceipt> = emptyList()
+
+    /** Saves group monthly dues locally and queues the server RPC for offline-first sync. */
+    suspend fun setGroupMonthlyDues(
+        groupId: String,
+        groupName: String,
+        gradeName: String,
+        students: List<Student>,
         year: Int,
         month: Int,
-        dueAmount: Double,
+        dueAmount: Double
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("إعداد المستحقات غير متاح في هذا المستودع."))
+
+    /** Records a partial or full payment as a separate immutable transaction. */
+    suspend fun recordPayment(
+        row: PaymentCollectionRow,
         amount: Double,
         paymentMethod: String,
-        note: String? = null
-    ): Result<RecordLessonPaymentResult> =
-        Result.failure(UnsupportedOperationException("Payment ledger is not supported by this repository."))
+        note: String?
+    ): Result<PaymentReceipt> = Result.failure(UnsupportedOperationException("تسجيل الدفعات غير متاح في هذا المستودع."))
 
-    /** Returns the immutable payment transaction history for the selected student and period. */
-    suspend fun getPaymentTransactions(
-        studentId: String,
-        year: Int,
-        month: Int
-    ): List<LessonPaymentTransaction> = emptyList()
-
-    /** Atomically prepares monthly obligations for every active student in a group. */
-    suspend fun setMonthlyPaymentDues(
+    /** Records full remaining balances for only the students selected by the teacher. */
+    suspend fun recordGroupPayments(
         groupId: String,
         year: Int,
         month: Int,
-        items: List<MonthlyPaymentDueItem>
-    ): Result<SetMonthlyPaymentDuesResponse> =
-        Result.failure(UnsupportedOperationException("Group payment dues are not supported."))
+        selectedRows: List<PaymentCollectionRow>
+    ): Result<List<PaymentReceipt>> = Result.failure(UnsupportedOperationException("التحصيل الجماعي غير متاح في هذا المستودع."))
 
-    /** Atomically records a batch for only the students who actually paid. */
-    suspend fun recordBatchPayments(
-        groupId: String,
-        year: Int,
-        month: Int,
-        items: List<BatchPaymentItem>
-    ): Result<BatchPaymentResult> =
-        Result.failure(UnsupportedOperationException("Group payment collection is not supported."))
+    /**
+     * Retrieves the payment record for a single student for a specific month and year.
+     */
+    suspend fun getPaymentForStudent(studentId: String, year: Int, month: Int): LessonPayment?
 
-    suspend fun getPaymentCollectionSummary(
-        year: Int,
-        month: Int,
-        groupId: String? = null,
-        gradeId: String? = null
-    ): List<PaymentCollectionSummary> = emptyList()
-
-    suspend fun getPaymentCollectionDetails(
-        year: Int,
-        month: Int,
-        groupId: String? = null,
-        gradeId: String? = null
-    ): List<PaymentCollectionDetail> = emptyList()
-
-    suspend fun getPaymentReceipts(
-        studentId: String,
-        year: Int,
-        month: Int
-    ): List<PaymentReceipt> = emptyList()
-
-    /** Backward-compatible mark-paid operation. Unmarking a payment is intentionally rejected. */
+    /**
+     * Sets the payment status (Paid / Unpaid) for a student for a specific month and year.
+     */
     suspend fun setPaymentStatus(
         studentId: String,
         year: Int,
@@ -83,6 +67,9 @@ interface PaymentRepository {
         amount: Double = 0.0
     ): Result<LessonPayment>
 
+    /**
+     * Toggles the payment status for a student for a specific month and year.
+     */
     suspend fun togglePaymentStatus(
         studentId: String,
         year: Int,

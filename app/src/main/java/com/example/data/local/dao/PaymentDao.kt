@@ -30,9 +30,6 @@ interface PaymentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSinglePayment(payment: PaymentEntity)
 
-    @Query("DELETE FROM payments WHERE teacher_id = :teacherId AND student_id = :studentId AND year = :year AND month = :month")
-    suspend fun deleteForStudentPeriod(teacherId: String, studentId: String, year: Int, month: Int)
-
     @Query("DELETE FROM payments WHERE teacher_id = :teacherId AND payment_id = :paymentId")
     suspend fun deleteById(teacherId: String, paymentId: String)
 

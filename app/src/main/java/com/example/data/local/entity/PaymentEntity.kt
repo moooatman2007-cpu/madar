@@ -25,7 +25,7 @@ data class PaymentEntity(
     @ColumnInfo(name = "amount")
     val amount: Double = 0.0,
 
-    @ColumnInfo(name = "paid_amount")
+    @ColumnInfo(name = "paid_amount", defaultValue = "0")
     val paidAmount: Double = 0.0,
 
     @ColumnInfo(name = "is_paid")

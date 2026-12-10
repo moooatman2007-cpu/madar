@@ -9,7 +9,6 @@ import com.example.core.model.GroupDay
 import com.example.core.model.Homework
 import com.example.core.model.HomeworkStatus
 import com.example.core.model.LessonPayment
-import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.Recitation
 import com.example.core.model.Student
 import com.example.data.local.entity.AttendanceEntity
@@ -19,7 +18,6 @@ import com.example.data.local.entity.GroupDayEntity
 import com.example.data.local.entity.GroupEntity
 import com.example.data.local.entity.HomeworkEntity
 import com.example.data.local.entity.PaymentEntity
-import com.example.data.local.entity.PaymentTransactionEntity
 import com.example.data.local.entity.RecitationEntity
 import com.example.data.local.entity.StudentEntity
 
@@ -199,49 +197,12 @@ fun PaymentEntity.toDomain(): LessonPayment {
         year = year,
         month = month,
         amount = amount,
-        paidAmount = paidAmount,
         isPaid = isPaid,
         paidAt = paidAt,
         createdAt = createdAt,
         updatedAt = updatedAt
     )
 }
-
-fun LessonPaymentTransaction.toEntity(): PaymentTransactionEntity = PaymentTransactionEntity(
-    transactionId = transactionId,
-    teacherId = teacherId,
-    studentId = studentId,
-    monthlyPaymentId = monthlyPaymentId,
-    organizationId = organizationId,
-    collectionBatchId = collectionBatchId,
-    balanceAfter = balanceAfter,
-    year = year,
-    month = month,
-    amount = amount,
-    paymentMethod = paymentMethod,
-    note = note,
-    idempotencyKey = idempotencyKey,
-    paidAt = paidAt,
-    createdAt = createdAt
-)
-
-fun PaymentTransactionEntity.toDomain(): LessonPaymentTransaction = LessonPaymentTransaction(
-    transactionId = transactionId,
-    teacherId = teacherId,
-    studentId = studentId,
-    monthlyPaymentId = monthlyPaymentId,
-    organizationId = organizationId,
-    collectionBatchId = collectionBatchId,
-    balanceAfter = balanceAfter,
-    year = year,
-    month = month,
-    amount = amount,
-    paymentMethod = paymentMethod,
-    note = note,
-    idempotencyKey = idempotencyKey,
-    paidAt = paidAt,
-    createdAt = createdAt
-)
 
 // --- Homework Mapping ---
 fun Homework.toEntity(): HomeworkEntity {
