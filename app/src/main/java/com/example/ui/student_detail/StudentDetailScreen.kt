@@ -60,6 +60,7 @@ fun StudentDetailScreen(
     studentId: String,
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (String) -> Unit,
+    onNavigateToPaymentManagement: () -> Unit = {},
     viewModel: StudentDetailViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
@@ -229,7 +230,7 @@ fun StudentDetailScreen(
                                     isPaid = uiState.isPaymentPaid,
                                     isToggling = uiState.isTogglingPayment,
                                     onNavigateMonth = viewModel::navigateMonth,
-                                    onTogglePayment = viewModel::toggleMonthlyPayment
+                                    onOpenCollection = onNavigateToPaymentManagement
                                 )
                             }
                             StudentDetailTab.ATTENDANCE -> {
