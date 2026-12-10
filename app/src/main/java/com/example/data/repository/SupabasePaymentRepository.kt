@@ -70,11 +70,7 @@ class SupabasePaymentRepository : PaymentRepository {
                     db.paymentDao().upsertPayments(remote.map { it.toEntity() })
                 }
             }
-            val pendingPeriods = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
-                .orEmpty()
-                .filter { it.entityType == "PAYMENT_TRANSACTION" || it.entityType == "PAYMENT" }
-                .map { it.entityId }
-                .toSet()
+            val pendingPeriods = pendingPaymentPeriodKeys(teacherId)
             val cachedPending = cached.filter { payment ->
                 payment.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) ||
                     pendingPeriods.contains("${payment.studentId}:${payment.year}:${payment.month}") ||
@@ -103,11 +99,7 @@ class SupabasePaymentRepository : PaymentRepository {
                 if (AccountSessionManager.isSessionActive(teacherId) && db != null) {
                     db.paymentDao().upsertPayments(remote.map { it.toEntity() })
                 }
-                val pendingPeriods = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
-                    .orEmpty()
-                    .filter { it.entityType == "PAYMENT_TRANSACTION" || it.entityType == "PAYMENT" }
-                    .map { it.entityId }
-                    .toSet()
+                val pendingPeriods = pendingPaymentPeriodKeys(teacherId)
                 val pending = db?.paymentDao()?.getPaymentsByMonthSync(teacherId, year, month)
                     .orEmpty().map { it.toDomain() }.filter { payment ->
                         payment.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) ||
@@ -136,15 +128,9 @@ class SupabasePaymentRepository : PaymentRepository {
                     }
                 }.decodeSingleOrNull<SupabaseLessonPaymentDto>()?.toLessonPayment()
                 val cached = db?.paymentDao()?.getPaymentForStudentSync(teacherId, studentId, year, month)?.toDomain()
-                val hasPending = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
-                    .orEmpty().any { operation ->
-                        operation.entityType == "PAYMENT_TRANSACTION" &&
-                            operation.entityId == "${studentId}:${year}:${month}" ||
-                        operation.entityType == "PAYMENT" &&
-                            (operation.entityId == "${studentId}:${year}:${month}" ||
-                                operation.entityId == "${studentId}_${year}_${month}" ||
-                                operation.entityId == cached?.paymentId)
-                    }
+                val hasPending = pendingPaymentPeriodKeys(teacherId)
+                    .contains("${studentId}:${year}:${month}") ||
+                    pendingPaymentPeriodKeys(teacherId).contains(cached?.paymentId)
                 if (hasPending && cached != null) return@withContext cached
                 if (remote != null && AccountSessionManager.isSessionActive(teacherId) && db != null) {
                     db.paymentDao().upsertSinglePayment(remote.toEntity())
@@ -737,9 +723,71 @@ class SupabasePaymentRepository : PaymentRepository {
         return recordPayment(studentId, year, month, due, remaining, "cash").map { it.payment }
     }
 
+    private suspend fun pendingPaymentPeriodKeys(teacherId: String): Set<String> {
+        val db = runCatching { DatabaseProvider.getDatabase() }.getOrNull() ?: return emptySet()
+        val operations = runCatching {
+            db.outboxDao().getPendingOperationsForTeacher(teacherId)
+        }.getOrDefault(emptyList())
+        val keys = mutableSetOf<String>()
+        operations.forEach { operation ->
+            when (operation.entityType.uppercase()) {
+                "PAYMENT_TRANSACTION", "PAYMENT" -> keys.add(operation.entityId)
+                "PAYMENT_BATCH" -> runCatching {
+                    json.decodeFromString<RecordLessonPaymentBatchRequest>(operation.payload)
+                }.getOrNull()?.let { batch ->
+                    batch.items.forEach { item ->
+                        keys.add(item.studentId + ":" + batch.year + ":" + batch.month)
+                    }
+                }
+                "PAYMENT_DUES" -> runCatching {
+                    json.decodeFromString<SetMonthlyPaymentDuesRequest>(operation.payload)
+                }.getOrNull()?.let { dues ->
+                    dues.items.forEach { item ->
+                        keys.add(item.studentId + ":" + dues.year + ":" + dues.month)
+                    }
+                }
+            }
+        }
+        return keys
+    }
+
     private suspend fun currentTeacherId(): String? {
         val user = runCatching { client.auth.currentUserOrNull() }.getOrNull()
         return SupabaseClientProvider.mockTeacherId ?: user?.id
+    }
+
+    private fun validateMonthlyDues(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<MonthlyPaymentDueItem>
+    ): String? {
+        if (groupId.isBlank() || year < 2020 || month !in 1..12) return "المجموعة أو الفترة المالية غير صحيحة."
+        if (items.isEmpty() || items.size > 500) return "يجب تحديد طالب واحد على الأقل وبحد أقصى 500 طالب."
+        if (items.any { it.studentId.isBlank() }) return "توجد بيانات طالب غير مكتملة."
+        if (items.map { it.studentId }.distinct().size != items.size) return "لا يمكن تكرار الطالب في قائمة المستحقات."
+        if (items.any { !it.dueAmount.isFinite() || it.dueAmount <= 0.0 }) return "قيمة المستحق يجب أن تكون أكبر من صفر لكل طالب."
+        return null
+    }
+
+    private fun validateBatchPayments(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<BatchPaymentItem>
+    ): String? {
+        if (groupId.isBlank() || year < 2020 || month !in 1..12) return "المجموعة أو الفترة المالية غير صحيحة."
+        if (items.isEmpty() || items.size > 500) return "حدد الطلاب الذين دفعوا فقط (من 1 إلى 500 طالب)."
+        if (items.any { it.studentId.isBlank() }) return "توجد بيانات طالب غير مكتملة."
+        if (items.map { it.studentId }.distinct().size != items.size) return "لا يمكن تسجيل الطالب أكثر من مرة داخل التحصيل الجماعي."
+        for (item in items) {
+            if (!item.dueAmount.isFinite() || item.dueAmount <= 0.0) return "قيمة الاشتراك غير صحيحة لأحد الطلاب."
+            if (!item.amount.isFinite() || item.amount <= 0.0) return "قيمة الدفعة يجب أن تكون أكبر من صفر."
+            if (item.amount > item.dueAmount + MONEY_EPSILON) return "مبلغ الدفعة أكبر من قيمة الاشتراك."
+            if (item.paymentMethod !in SUPPORTED_PAYMENT_METHODS) return "طريقة الدفع غير مدعومة."
+            if ((item.note?.length ?: 0) > 500) return "ملاحظات إحدى الدفعات أطول من الحد المسموح."
+        }
+        return null
     }
 
     private fun validatePayment(
