@@ -27,6 +27,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 class OutboxSyncWorker(
     context: Context,
@@ -438,8 +439,10 @@ class OutboxSyncWorker(
                 if (request.teacherId != (op.teacherId ?: request.teacherId)) {
                     throw IllegalStateException("Tenant isolation mismatch in payment transaction payload")
                 }
-                val response = client.postgrest.rpc("record_lesson_payment", request)
-                    .decodeAs<RecordLessonPaymentResponse>()
+                val response = client.postgrest.rpc(
+                    "record_lesson_payment",
+                    json.encodeToJsonElement(request).jsonObject
+                ).decodeSingle<RecordLessonPaymentResponse>()
                 val teacherId = op.teacherId ?: request.teacherId
                 if (com.example.data.auth.AccountSessionManager.isSessionActive(teacherId) && db != null) {
                     val payment = response.payment.toLessonPayment()
