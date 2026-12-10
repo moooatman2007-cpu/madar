@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ fun PaymentsTab(
     isToggling: Boolean,
     onNavigateMonth: (Int) -> Unit,
     onRecordPayment: (Double, Double, String, String?) -> Unit,
+    onShareReceipt: (LessonPaymentTransaction) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dueAmount = monthlyPayment?.amount ?: 0.0
@@ -241,7 +243,7 @@ fun PaymentsTab(
                     )
                 } else {
                     paymentTransactions.sortedByDescending { it.createdAt }.forEach { transaction ->
-                        PaymentReceiptRow(transaction)
+                        PaymentReceiptRow(transaction, onShareReceipt)
                     }
                 }
             }
@@ -343,7 +345,10 @@ private fun MoneyMetric(label: String, amount: Double, modifier: Modifier = Modi
 }
 
 @Composable
-private fun PaymentReceiptRow(transaction: LessonPaymentTransaction) {
+private fun PaymentReceiptRow(
+    transaction: LessonPaymentTransaction,
+    onShareReceipt: (LessonPaymentTransaction) -> Unit
+) {
     val method = when (transaction.paymentMethod) {
         "cash" -> "نقدي"
         "bank_transfer" -> "تحويل بنكي"
@@ -360,6 +365,9 @@ private fun PaymentReceiptRow(transaction: LessonPaymentTransaction) {
                 Text("دفعة بقيمة ${money(transaction.amount)} ج.م", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(method, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                IconButton(onClick = { onShareReceipt(transaction) }) {
+                    Icon(Icons.Default.Share, contentDescription = "مشاركة إيصال التحصيل")
+                }
             }
             Text("التاريخ: ${transaction.paidAt}", style = MaterialTheme.typography.bodySmall)
             if (!transaction.note.isNullOrBlank()) {
