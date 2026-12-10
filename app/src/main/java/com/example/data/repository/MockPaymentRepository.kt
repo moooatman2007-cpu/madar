@@ -1,6 +1,8 @@
 package com.example.data.repository
 
 import com.example.core.model.LessonPayment
+import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.RecordLessonPaymentResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,19 +15,93 @@ class MockPaymentRepository(
 ) : PaymentRepository {
 
     private val payments = MutableStateFlow(initialPayments)
+    private val transactions = MutableStateFlow<List<LessonPaymentTransaction>>(emptyList())
 
-    override fun getMonthlyPayments(year: Int, month: Int): Flow<List<LessonPayment>> {
-        return payments.asStateFlow().map { list ->
-            list.filter { it.year == year && it.month == month }
+    override fun getMonthlyPayments(year: Int, month: Int): Flow<List<LessonPayment>> =
+        payments.asStateFlow().map { list -> list.filter { it.year == year && it.month == month } }
+
+    override suspend fun getMonthlyPaymentsList(year: Int, month: Int): List<LessonPayment> =
+        payments.value.filter { it.year == year && it.month == month }
+
+    override suspend fun getPaymentForStudent(studentId: String, year: Int, month: Int): LessonPayment? =
+        payments.value.find { it.studentId == studentId && it.year == year && it.month == month }
+
+    override suspend fun getPaymentTransactions(
+        studentId: String,
+        year: Int,
+        month: Int
+    ): List<LessonPaymentTransaction> = transactions.value
+        .filter { it.studentId == studentId && it.year == year && it.month == month }
+        .sortedByDescending { it.createdAt }
+
+    override suspend fun recordPayment(
+        studentId: String,
+        year: Int,
+        month: Int,
+        dueAmount: Double,
+        amount: Double,
+        paymentMethod: String,
+        note: String?
+    ): Result<RecordLessonPaymentResult> {
+        if (studentId.isBlank() || year < 2020 || month !in 1..12) {
+            return Result.failure(IllegalArgumentException("بيانات الطالب أو الفترة المالية غير صحيحة."))
         }
-    }
+        if (!dueAmount.isFinite() || dueAmount <= 0.0 || !amount.isFinite() || amount <= 0.0) {
+            return Result.failure(IllegalArgumentException("قيمة الاشتراك والدفعة يجب أن تكون أكبر من صفر."))
+        }
+        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {
+            return Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
+        }
+        if ((note?.length ?: 0) > 500) {
+            return Result.failure(IllegalArgumentException("الملاحظات أطول من الحد المسموح."))
+        }
 
-    override suspend fun getMonthlyPaymentsList(year: Int, month: Int): List<LessonPayment> {
-        return payments.value.filter { it.year == year && it.month == month }
-    }
+        val old = getPaymentForStudent(studentId, year, month)
+        if (old != null && old.amount != dueAmount && old.paidAmount > dueAmount) {
+            return Result.failure(IllegalArgumentException("لا يمكن تخفيض المستحق إلى أقل من إجمالي ما تم تحصيله."))
+        }
+        val paidSoFar = old?.paidAmount ?: 0.0
+        val remaining = (dueAmount - paidSoFar).coerceAtLeast(0.0)
+        if (amount > remaining + 0.0001) {
+            return Result.failure(IllegalArgumentException("مبلغ الدفعة أكبر من المتبقي المستحق."))
+        }
 
-    override suspend fun getPaymentForStudent(studentId: String, year: Int, month: Int): LessonPayment? {
-        return payments.value.find { it.studentId == studentId && it.year == year && it.month == month }
+        val now = System.currentTimeMillis()
+        val transactionId = UUID.randomUUID().toString()
+        val idempotencyKey = UUID.randomUUID().toString()
+        val paidAmount = paidSoFar + amount
+        val payment = LessonPayment(
+            paymentId = old?.paymentId ?: UUID.randomUUID().toString(),
+            studentId = studentId,
+            teacherId = old?.teacherId ?: "mock-teacher-id",
+            year = year,
+            month = month,
+            amount = dueAmount,
+            paidAmount = paidAmount,
+            isPaid = paidAmount + 0.0001 >= dueAmount,
+            paidAt = if (paidAmount + 0.0001 >= dueAmount) java.time.OffsetDateTime.now().toString() else null,
+            createdAt = old?.createdAt ?: now,
+            updatedAt = now
+        )
+        val transaction = LessonPaymentTransaction(
+            transactionId = transactionId,
+            teacherId = payment.teacherId,
+            studentId = studentId,
+            monthlyPaymentId = payment.paymentId,
+            year = year,
+            month = month,
+            amount = amount,
+            paymentMethod = paymentMethod,
+            note = note?.trim()?.takeIf { it.isNotEmpty() },
+            idempotencyKey = idempotencyKey,
+            paidAt = java.time.OffsetDateTime.now().toString(),
+            createdAt = now
+        )
+        payments.update { oldList ->
+            oldList.filterNot { it.studentId == studentId && it.year == year && it.month == month } + payment
+        }
+        transactions.update { it + transaction }
+        return Result.success(RecordLessonPaymentResult(payment, transaction, queuedOffline = false))
     }
 
     override suspend fun setPaymentStatus(
@@ -35,41 +111,12 @@ class MockPaymentRepository(
         isPaid: Boolean,
         amount: Double
     ): Result<LessonPayment> {
-        var updatedPayment: LessonPayment? = null
-        payments.update { currentList ->
-            val existingIndex = currentList.indexOfFirst {
-                it.studentId == studentId && it.year == year && it.month == month
-            }
-            val mutableList = currentList.toMutableList()
-            if (existingIndex >= 0) {
-                val old = mutableList[existingIndex]
-                val updated = old.copy(
-                    isPaid = isPaid,
-                    amount = if (amount > 0) amount else old.amount,
-                    paidAt = if (isPaid) java.time.OffsetDateTime.now().toString() else null,
-                    updatedAt = System.currentTimeMillis()
-                )
-                mutableList[existingIndex] = updated
-                updatedPayment = updated
-            } else {
-                val newPayment = LessonPayment(
-                    paymentId = UUID.randomUUID().toString(),
-                    studentId = studentId,
-                    teacherId = "mock-teacher-id",
-                    year = year,
-                    month = month,
-                    amount = amount,
-                    isPaid = isPaid,
-                    paidAt = if (isPaid) java.time.OffsetDateTime.now().toString() else null,
-                    createdAt = System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis()
-                )
-                mutableList.add(newPayment)
-                updatedPayment = newPayment
-            }
-            mutableList
+        if (!isPaid) {
+            return Result.failure(IllegalStateException("لا يمكن إلغاء دفعة مسجلة. استخدم سجل العمليات لمراجعة التحصيل."))
         }
-        return Result.success(updatedPayment!!)
+        val due = if (amount > 0) amount else getPaymentForStudent(studentId, year, month)?.amount ?: 0.0
+        val result = recordPayment(studentId, year, month, due, due, "cash")
+        return result.map { it.payment }
     }
 
     override suspend fun togglePaymentStatus(
@@ -79,7 +126,12 @@ class MockPaymentRepository(
         amount: Double
     ): Result<LessonPayment> {
         val existing = getPaymentForStudent(studentId, year, month)
-        val newStatus = !(existing?.isPaid ?: false)
-        return setPaymentStatus(studentId, year, month, newStatus, amount)
+        if (existing?.isPaid == true) {
+            return Result.failure(IllegalStateException("الاشتراك مسدد بالفعل، ولا يمكن حذف سجل التحصيل تلقائيًا."))
+        }
+        val due = if (amount > 0.0) amount else existing?.amount ?: 0.0
+        val remaining = (due - (existing?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+        val result = recordPayment(studentId, year, month, due, remaining, "cash")
+        return result.map { it.payment }
     }
 }
