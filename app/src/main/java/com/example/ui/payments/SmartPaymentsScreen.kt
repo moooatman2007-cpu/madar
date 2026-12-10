@@ -225,11 +225,47 @@ class SmartPaymentsViewModel(
         mutableState.value = mutableState.value.copy(selectedStudentIds = emptySet())
     }
 
-    fun recordPayment(row: PaymentCollectionRow, amount: Double, method: String, note: String?) {
+    fun recordPayment(
+        row: PaymentCollectionRow,
+        dueAmount: Double,
+        amount: Double,
+        method: String,
+        note: String?
+    ) {
         if (mutableState.value.isSaving) return
+        if (!dueAmount.isFinite() || dueAmount <= 0.0 || !amount.isFinite() || amount <= 0.0) {
+            mutableState.value = mutableState.value.copy(message = "أدخل قيمة اشتراك ومبلغ تحصيل صحيحين أكبر من صفر.")
+            return
+        }
+        if (row.hasDue && kotlin.math.abs(dueAmount - row.dueAmount) > 0.001) {
+            mutableState.value = mutableState.value.copy(message = "لا يمكن تغيير المستحق من نافذة التحصيل بعد إعداده.")
+            return
+        }
+
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(isSaving = true, message = null)
-            val result = paymentRepository.recordPayment(row, amount, method, note)
+            val result = runCatching {
+                var targetRow = row
+                if (!row.hasDue) {
+                    val duePayment = paymentRepository.setPaymentStatus(
+                        studentId = row.studentId,
+                        year = row.year,
+                        month = row.month,
+                        isPaid = false,
+                        amount = dueAmount
+                    ).getOrThrow()
+                    targetRow = paymentRepository.getCollectionDetails(row.year, row.month)
+                        .firstOrNull { it.studentId == row.studentId }
+                        ?: row.copy(
+                            monthlyPaymentId = duePayment.paymentId,
+                            dueAmount = dueAmount,
+                            paidAmount = duePayment.paidAmount,
+                            remainingAmount = (dueAmount - duePayment.paidAmount).coerceAtLeast(0.0),
+                            paymentStatus = if (duePayment.paidAmount > 0.0) "PARTIAL" else "UNPAID"
+                        )
+                }
+                paymentRepository.recordPayment(targetRow, amount, method, note).getOrThrow()
+            }
             mutableState.value = mutableState.value.copy(
                 isSaving = false,
                 message = result.fold(
@@ -541,8 +577,8 @@ fun SmartPaymentsScreen(
             row = paymentTarget!!,
             saving = state.isSaving,
             onDismiss = { paymentTarget = null },
-            onConfirm = { amount, method, note ->
-                viewModel.recordPayment(paymentTarget!!, amount, method, note)
+            onConfirm = { dueAmount, amount, method, note ->
+                viewModel.recordPayment(paymentTarget!!, dueAmount, amount, method, note)
                 paymentTarget = null
             }
         )
@@ -739,10 +775,10 @@ private fun StudentPaymentCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onCollect,
-                    enabled = row.hasDue && row.remainingAmount > 0.0,
+                    enabled = !row.hasDue || row.remainingAmount > 0.0,
                     modifier = Modifier.weight(1f),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 7.dp)
-                ) { Text("تسجيل دفعة") }
+                ) { Text(if (row.hasDue) "تسجيل دفعة" else "تحديد الاشتراك") }
                 OutlinedButton(
                     onClick = onReceipts,
                     enabled = row.transactionCount > 0,
@@ -771,26 +807,55 @@ private fun RecordPaymentDialog(
     row: PaymentCollectionRow,
     saving: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (Double, String, String?) -> Unit
+    onConfirm: (Double, Double, String, String?) -> Unit
 ) {
-    var amountText by remember(row.studentId) { mutableStateOf(String.format(Locale.US, "%.2f", row.remainingAmount)) }
+    var dueText by remember(row.studentId, row.dueAmount) {
+        mutableStateOf(if (row.hasDue) String.format(Locale.US, "%.2f", row.dueAmount) else "")
+    }
+    var amountText by remember(row.studentId, row.dueAmount, row.paidAmount) {
+        mutableStateOf(if (row.hasDue) String.format(Locale.US, "%.2f", row.remainingAmount) else "")
+    }
     var method by remember(row.studentId) { mutableStateOf("cash") }
     var note by remember(row.studentId) { mutableStateOf("") }
+    val dueAmount = if (row.hasDue) row.dueAmount else dueText.toDoubleOrNull()
+    val remaining = dueAmount?.let { (it - row.paidAmount).coerceAtLeast(0.0) } ?: 0.0
     val amount = amountText.toDoubleOrNull()
-    val valid = amount != null && amount > 0.0 && amount <= row.remainingAmount + 0.001
+    val validDue = dueAmount != null && dueAmount.isFinite() && dueAmount > 0.0 && dueAmount + 0.001 >= row.paidAmount
+    val validAmount = amount != null && amount.isFinite() && amount > 0.0 && amount <= remaining + 0.001
+    val valid = validDue && validAmount
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تسجيل دفعة — ${row.fullName}") },
+        title = {
+            Text(
+                if (row.hasDue) "تسجيل دفعة — ${row.fullName}"
+                else "تحديد الاشتراك وتسجيل أول دفعة — ${row.fullName}"
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("المتبقي: ${moneyText(row.remainingAmount)} جنيه", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!row.hasDue) {
+                    Text("أدخل قيمة الاشتراك الشهري للطالب، ثم قيمة الدفعة الحالية. يمكن تسجيل الباقي لاحقًا.")
+                    OutlinedTextField(
+                        value = dueText,
+                        onValueChange = {
+                            dueText = it.filter { ch -> ch.isDigit() || ch == '.' }
+                            amountText = dueText
+                        },
+                        label = { Text("قيمة الاشتراك الشهري") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = !validDue
+                    )
+                } else {
+                    Text("المتبقي قبل الدفعة: ${moneyText(remaining)} جنيه", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("المبلغ المحصل") },
+                    label = { Text("المبلغ المحصل الآن") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = !valid
+                    isError = !validAmount
                 )
                 Text("طريقة الدفع", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -802,12 +867,24 @@ private fun RecordPaymentDialog(
                     PaymentMethodChip("أخرى", "other", method) { method = it }
                 }
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("ملاحظة (اختياري)") }, singleLine = true)
-                if (!valid) Text("أدخل مبلغًا أكبر من صفر ولا يتجاوز المتبقي.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                if (!valid) {
+                    Text(
+                        if (!validDue) "أدخل اشتراكًا شهريًا صحيحًا لا يقل عن المبالغ المحصلة سابقًا."
+                        else "أدخل مبلغًا أكبر من صفر ولا يتجاوز المتبقي.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { if (valid) onConfirm(amount!!, method, note.takeIf { it.isNotBlank() }) }, enabled = valid && !saving) {
-                if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("حفظ وإصدار الإيصال")
+            Button(
+                onClick = {
+                    if (valid) onConfirm(dueAmount!!, amount!!, method, note.takeIf { it.isNotBlank() })
+                },
+                enabled = valid && !saving
+            ) {
+                Text("حفظ وإصدار الإيصال")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("إلغاء") } }
