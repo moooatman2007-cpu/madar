@@ -55,8 +55,19 @@ class SupabasePaymentRepository : PaymentRepository {
                     db.paymentDao().upsertPayments(remote.map { it.toEntity() })
                 }
             }
-            val localPending = cached.filter { it.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) }
-            emit((remote + localPending).distinctBy { it.studentId to it.year to it.month })
+            val pendingPeriods = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
+                .orEmpty()
+                .filter { it.entityType == "PAYMENT_TRANSACTION" || it.entityType == "PAYMENT" }
+                .map { it.entityId }
+                .toSet()
+            val cachedPending = cached.filter { payment ->
+                payment.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) ||
+                    pendingPeriods.contains("${payment.studentId}:${payment.year}:${payment.month}") ||
+                    pendingPeriods.contains("${payment.studentId}_${payment.year}_${payment.month}")
+            }
+            val merged = (remote.associateBy { it.studentId to it.year to it.month } +
+                cachedPending.associateBy { it.studentId to it.year to it.month }).values.toList()
+            emit(merged)
         } catch (_: Exception) {
             if (cached.isEmpty()) emit(emptyList())
         }
@@ -77,9 +88,19 @@ class SupabasePaymentRepository : PaymentRepository {
                 if (AccountSessionManager.isSessionActive(teacherId) && db != null) {
                     db.paymentDao().upsertPayments(remote.map { it.toEntity() })
                 }
+                val pendingPeriods = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
+                    .orEmpty()
+                    .filter { it.entityType == "PAYMENT_TRANSACTION" || it.entityType == "PAYMENT" }
+                    .map { it.entityId }
+                    .toSet()
                 val pending = db?.paymentDao()?.getPaymentsByMonthSync(teacherId, year, month)
-                    .orEmpty().map { it.toDomain() }.filter { it.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) }
-                (remote + pending).distinctBy { it.studentId to it.year to it.month }
+                    .orEmpty().map { it.toDomain() }.filter { payment ->
+                        payment.paymentId.startsWith(LOCAL_PAYMENT_PREFIX) ||
+                            pendingPeriods.contains("${payment.studentId}:${payment.year}:${payment.month}") ||
+                            pendingPeriods.contains("${payment.studentId}_${payment.year}_${payment.month}")
+                    }
+                (remote.associateBy { it.studentId to it.year to it.month } +
+                    pending.associateBy { it.studentId to it.year to it.month }).values.toList()
             } catch (_: Exception) {
                 db?.paymentDao()?.getPaymentsByMonthSync(teacherId, year, month)
                     .orEmpty().map { it.toDomain() }
@@ -99,11 +120,21 @@ class SupabasePaymentRepository : PaymentRepository {
                         eq("month", month)
                     }
                 }.decodeSingleOrNull<SupabaseLessonPaymentDto>()?.toLessonPayment()
+                val cached = db?.paymentDao()?.getPaymentForStudentSync(teacherId, studentId, year, month)?.toDomain()
+                val hasPending = db?.outboxDao()?.getPendingOperationsForTeacher(teacherId)
+                    .orEmpty().any { operation ->
+                        operation.entityType == "PAYMENT_TRANSACTION" &&
+                            operation.entityId == "${studentId}:${year}:${month}" ||
+                        operation.entityType == "PAYMENT" &&
+                            (operation.entityId == "${studentId}_${year}_${month}" ||
+                                operation.entityId == cached?.paymentId)
+                    }
+                if (hasPending && cached != null) return@withContext cached
                 if (remote != null && AccountSessionManager.isSessionActive(teacherId) && db != null) {
                     db.paymentDao().upsertSinglePayment(remote.toEntity())
                     return@withContext remote
                 }
-                db?.paymentDao()?.getPaymentForStudentSync(teacherId, studentId, year, month)?.toDomain()
+                cached
             } catch (_: Exception) {
                 db?.paymentDao()?.getPaymentForStudentSync(teacherId, studentId, year, month)?.toDomain()
             }
@@ -128,7 +159,9 @@ class SupabasePaymentRepository : PaymentRepository {
             if (AccountSessionManager.isSessionActive(teacherId) && db != null) {
                 db.paymentTransactionDao().upsertAll(remote.map { it.toEntity() })
             }
-            remote
+            val local = db?.paymentTransactionDao()?.getForStudentPeriod(teacherId, studentId, year, month)
+                .orEmpty().map { it.toDomain() }
+            (remote + local).distinctBy { it.transactionId }.sortedByDescending { it.createdAt }
         } catch (_: Exception) {
             db?.paymentTransactionDao()?.getForStudentPeriod(teacherId, studentId, year, month)
                 .orEmpty().map { it.toDomain() }
