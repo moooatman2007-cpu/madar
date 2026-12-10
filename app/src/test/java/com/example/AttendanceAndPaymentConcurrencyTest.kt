@@ -233,26 +233,23 @@ class AttendanceAndPaymentConcurrencyTest {
     }
 
     @Test
-    fun testPayment_toggleStatus_isIdempotentAndSafe() = runTest {
+    fun testPayment_toggleStatus_doesNotEraseRecordedPayment() = runTest {
         val repo = MockPaymentRepository()
         val studentId = "student_toggle_1"
         val year = 2026
         val month = 9
 
-        // Initial toggle: from null (treated as false) to true
-        val res1 = repo.togglePaymentStatus(studentId, year, month, 150.0)
-        assertTrue(res1.isSuccess)
-        assertTrue(res1.getOrNull()?.isPaid == true)
+        val first = repo.togglePaymentStatus(studentId, year, month, 150.0)
+        assertTrue(first.isSuccess)
+        assertTrue(first.getOrNull()?.isPaid == true)
 
-        // Second toggle: from true to false
-        val res2 = repo.togglePaymentStatus(studentId, year, month, 150.0)
-        assertTrue(res2.isSuccess)
-        assertFalse(res2.getOrNull()?.isPaid == true)
+        val second = repo.togglePaymentStatus(studentId, year, month, 150.0)
+        assertTrue(second.isFailure)
 
-        // Verify single record
         val list = repo.getMonthlyPayments(year, month).first()
         assertEquals(1, list.size)
-        assertFalse(list[0].isPaid)
+        assertTrue(list.single().isPaid)
+        assertEquals(1, repo.getPaymentTransactions(studentId, year, month).size)
     }
 
     // ============================================================================
