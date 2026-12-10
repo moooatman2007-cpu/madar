@@ -9,7 +9,8 @@ import androidx.room.PrimaryKey
     tableName = "payment_transactions",
     indices = [
         Index(value = ["teacher_id", "student_id", "year", "month", "paid_at"]),
-        Index(value = ["teacher_id", "idempotency_key"], unique = true)
+        Index(value = ["teacher_id", "idempotency_key"], unique = true),
+        Index(value = ["teacher_id", "collection_batch_id"])
     ]
 )
 data class PaymentTransactionEntity(
@@ -19,6 +20,8 @@ data class PaymentTransactionEntity(
     @ColumnInfo(name = "student_id") val studentId: String,
     @ColumnInfo(name = "monthly_payment_id") val monthlyPaymentId: String,
     @ColumnInfo(name = "organization_id") val organizationId: String? = null,
+    @ColumnInfo(name = "collection_batch_id") val collectionBatchId: String? = null,
+    @ColumnInfo(name = "balance_after") val balanceAfter: Double? = null,
     @ColumnInfo(name = "year") val year: Int,
     @ColumnInfo(name = "month") val month: Int,
     @ColumnInfo(name = "amount") val amount: Double,
