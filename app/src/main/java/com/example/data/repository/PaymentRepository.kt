@@ -1,27 +1,34 @@
 package com.example.data.repository
 
 import com.example.core.model.LessonPayment
+import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.RecordLessonPaymentResult
 import kotlinx.coroutines.flow.Flow
 
 interface PaymentRepository {
-    /**
-     * Observes/fetches all payments for all students of the current teacher for a specific month and year in a single query.
-     */
     fun getMonthlyPayments(year: Int, month: Int): Flow<List<LessonPayment>>
-
-    /**
-     * Direct suspend function to fetch all payments for the month in one single query.
-     */
     suspend fun getMonthlyPaymentsList(year: Int, month: Int): List<LessonPayment>
-
-    /**
-     * Retrieves the payment record for a single student for a specific month and year.
-     */
     suspend fun getPaymentForStudent(studentId: String, year: Int, month: Int): LessonPayment?
 
-    /**
-     * Sets the payment status (Paid / Unpaid) for a student for a specific month and year.
-     */
+    /** Records one cash/bank/wallet transaction without overwriting earlier payments. */
+    suspend fun recordPayment(
+        studentId: String,
+        year: Int,
+        month: Int,
+        dueAmount: Double,
+        amount: Double,
+        paymentMethod: String,
+        note: String? = null
+    ): Result<RecordLessonPaymentResult>
+
+    /** Returns the immutable payment transaction history for the selected student and period. */
+    suspend fun getPaymentTransactions(
+        studentId: String,
+        year: Int,
+        month: Int
+    ): List<LessonPaymentTransaction>
+
+    /** Backward-compatible mark-paid operation. Unmarking a payment is intentionally rejected. */
     suspend fun setPaymentStatus(
         studentId: String,
         year: Int,
@@ -30,9 +37,6 @@ interface PaymentRepository {
         amount: Double = 0.0
     ): Result<LessonPayment>
 
-    /**
-     * Toggles the payment status for a student for a specific month and year.
-     */
     suspend fun togglePaymentStatus(
         studentId: String,
         year: Int,
