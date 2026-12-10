@@ -186,7 +186,7 @@ class MockPaymentRepository(
         val current = payments.value.associateBy { it.studentId to it.year to it.month }
         for (item in items) {
             val old = current[item.studentId to year to month]
-            val remaining = ((old?.amount ?: item.dueAmount) - (old?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+            val remaining = (item.dueAmount - (old?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
             if (item.studentId.isBlank() || !item.dueAmount.isFinite() || item.dueAmount <= 0.0 ||
                 !item.amount.isFinite() || item.amount <= 0.0 ||
                 item.paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other") ||
