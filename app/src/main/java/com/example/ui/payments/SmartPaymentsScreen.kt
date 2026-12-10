@@ -315,7 +315,9 @@ class SmartPaymentsViewModel(
         }
         val group = snapshot.groups.firstOrNull { it.id == groupId }
         val students = snapshot.students.filter {
-            it.groupId == groupId && (snapshot.selectedGradeId == null || it.gradeId == snapshot.selectedGradeId)
+            it.deletedAt == null &&
+                it.groupId == groupId &&
+                (snapshot.selectedGradeId == null || it.gradeId == snapshot.selectedGradeId)
         }
         if (students.isEmpty()) {
             mutableState.value = snapshot.copy(message = "لا يوجد طلاب نشطون في المجموعة المحددة.")
@@ -413,6 +415,7 @@ fun SmartPaymentsScreen(
     val rowByStudent = state.rows.associateBy { it.studentId }
     val visibleRows = state.students
         .asSequence()
+        .filter { it.deletedAt == null }
         .filter { it.fullName.contains(state.searchQuery, ignoreCase = true) || it.studentCode.contains(state.searchQuery, ignoreCase = true) }
         .map { student ->
             rowByStudent[student.studentId] ?: PaymentCollectionRow(
