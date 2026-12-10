@@ -48,7 +48,8 @@ interface PaymentRepository {
         groupId: String,
         year: Int,
         month: Int,
-        selectedRows: List<PaymentCollectionRow>
+        selectedRows: List<PaymentCollectionRow>,
+        paymentMethod: String = "cash"
     ): Result<List<PaymentReceipt>> = Result.failure(UnsupportedOperationException("التحصيل الجماعي غير متاح في هذا المستودع."))
 
     /**
