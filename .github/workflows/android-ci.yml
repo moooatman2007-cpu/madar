@@ -17,7 +17,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # Debug build: uses .env.example placeholders, no signing secrets needed.
       - name: Unit tests + lint
-        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+        run: bash ./gradlew testDebugUnitTest lintDebug --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
