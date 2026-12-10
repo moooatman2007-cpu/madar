@@ -2,6 +2,13 @@ package com.example.data.repository
 
 import com.example.core.model.LessonPayment
 import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.PaymentCollectionSummary
+import com.example.core.model.PaymentCollectionDetail
+import com.example.core.model.PaymentReceipt
+import com.example.core.model.MonthlyPaymentDueItem
+import com.example.core.model.BatchPaymentItem
+import com.example.core.model.BatchPaymentResult
+import com.example.core.model.SetMonthlyPaymentDuesResponse
 import com.example.core.model.RecordLessonPaymentResult
 import kotlinx.coroutines.flow.Flow
 
@@ -28,6 +35,44 @@ interface PaymentRepository {
         year: Int,
         month: Int
     ): List<LessonPaymentTransaction> = emptyList()
+
+    /** Atomically prepares monthly obligations for every active student in a group. */
+    suspend fun setMonthlyPaymentDues(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<MonthlyPaymentDueItem>
+    ): Result<SetMonthlyPaymentDuesResponse> =
+        Result.failure(UnsupportedOperationException("Group payment dues are not supported."))
+
+    /** Atomically records a batch for only the students who actually paid. */
+    suspend fun recordBatchPayments(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<BatchPaymentItem>
+    ): Result<BatchPaymentResult> =
+        Result.failure(UnsupportedOperationException("Group payment collection is not supported."))
+
+    suspend fun getPaymentCollectionSummary(
+        year: Int,
+        month: Int,
+        groupId: String? = null,
+        gradeId: String? = null
+    ): List<PaymentCollectionSummary> = emptyList()
+
+    suspend fun getPaymentCollectionDetails(
+        year: Int,
+        month: Int,
+        groupId: String? = null,
+        gradeId: String? = null
+    ): List<PaymentCollectionDetail> = emptyList()
+
+    suspend fun getPaymentReceipts(
+        studentId: String,
+        year: Int,
+        month: Int
+    ): List<PaymentReceipt> = emptyList()
 
     /** Backward-compatible mark-paid operation. Unmarking a payment is intentionally rejected. */
     suspend fun setPaymentStatus(
