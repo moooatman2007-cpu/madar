@@ -47,6 +47,7 @@ import com.example.core.model.Group
 import com.example.core.model.MonthlyPaymentDueItem
 import com.example.data.repository.RepositoryProvider
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
 
@@ -66,6 +67,7 @@ fun GroupPaymentCollectionDialog(
 ) {
     val studentRepository = RepositoryProvider.studentRepository
     val paymentRepository = RepositoryProvider.paymentRepository
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val dueInputs = remember(group.id) { mutableStateMapOf<String, String>() }
     val amountInputs = remember(group.id) { mutableStateMapOf<String, String>() }
     val selectedStudents = remember(group.id) { mutableStateMapOf<String, Boolean>() }
@@ -280,7 +282,7 @@ fun GroupPaymentCollectionDialog(
                         }
                         isSaving = true
                         error = null
-                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                        scope.launch {
                             try {
                                 val dueResult = paymentRepository.setMonthlyPaymentDues(group.id, year, month, dues)
                                 if (dueResult.isFailure) {
