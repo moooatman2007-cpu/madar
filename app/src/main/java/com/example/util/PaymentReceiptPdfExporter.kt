@@ -12,8 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 data class PaymentReceiptPdfData(
@@ -49,11 +47,13 @@ object PaymentReceiptPdfExporter {
                 val heading = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.rgb(40, 55, 71)
                     textSize = 15f
+                    textAlign = Paint.Align.RIGHT
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                 }
                 val value = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.BLACK
                     textSize = 14f
+                    textAlign = Paint.Align.LEFT
                 }
                 val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.DKGRAY
@@ -65,11 +65,11 @@ object PaymentReceiptPdfExporter {
                 }
 
                 canvas.drawText("إيصال تحصيل - منصة مدار", PAGE_WIDTH / 2f, 82f, title)
-                canvas.drawText("رقم الإيصال: ${data.transaction.transactionId}", 535f, 135f, value.apply { textAlign = Paint.Align.RIGHT })
-                canvas.drawText("اسم الطالب: ${data.studentName}", 535f, 175f, value)
-                canvas.drawText("اسم المدرس: ${data.teacherName.ifBlank { "مدرس مدار" }}", 535f, 205f, value)
-                canvas.drawText("الفترة: ${data.transaction.month}/${data.transaction.year}", 535f, 235f, value)
-                canvas.drawText("تاريخ التحصيل: ${data.transaction.paidAt}", 535f, 265f, value)
+                canvas.drawText("رقم الإيصال: ${data.transaction.transactionId}", 535f, 135f, heading)
+                canvas.drawText("اسم الطالب: ${data.studentName}", 535f, 175f, heading)
+                canvas.drawText("اسم المدرس: ${data.teacherName.ifBlank { "مدرس مدار" }}", 535f, 205f, heading)
+                canvas.drawText("الفترة: ${data.transaction.month}/${data.transaction.year}", 535f, 235f, heading)
+                canvas.drawText("تاريخ التحصيل: ${data.transaction.paidAt}", 535f, 265f, heading)
                 canvas.drawLine(55f, 290f, 540f, 290f, line)
 
                 val method = when (data.transaction.paymentMethod) {
@@ -96,7 +96,7 @@ object PaymentReceiptPdfExporter {
                 row("طريقة الدفع", method)
 
                 if (!data.transaction.note.isNullOrBlank()) {
-                    canvas.drawText("ملاحظة: ${data.transaction.note}", 535f, y + 10f, value.apply { textAlign = Paint.Align.RIGHT })
+                    canvas.drawText("ملاحظة: ${data.transaction.note}", 535f, y + 10f, heading)
                 }
                 canvas.drawLine(55f, 720f, 540f, 720f, line)
                 canvas.drawText("هذا الإيصال يثبت تسجيل عملية التحصيل الموضحة أعلاه.", PAGE_WIDTH / 2f, 752f, muted.apply { textAlign = Paint.Align.CENTER })
