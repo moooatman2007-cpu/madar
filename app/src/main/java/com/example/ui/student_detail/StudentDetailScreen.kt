@@ -232,12 +232,11 @@ fun StudentDetailScreen(
                                     student = student,
                                     monthNameAr = uiState.monthNameAr,
                                     monthlyPayment = uiState.monthlyPayment,
-                                    paymentTransactions = uiState.paymentTransactions,
                                     paymentReceipts = uiState.paymentReceipts,
                                     isToggling = uiState.isTogglingPayment,
                                     onNavigateMonth = viewModel::navigateMonth,
                                     onRecordPayment = viewModel::recordPayment,
-                                    onShareReceipt = { transaction, officialReceipt ->
+                                    onShareReceipt = { officialReceipt ->
                                         scope.launch {
                                             val teacherName = runCatching {
                                                 RepositoryProvider.teacherRepository.fetchCurrentTeacher()?.fullName.orEmpty()
@@ -245,10 +244,7 @@ fun StudentDetailScreen(
                                             val receipt = PaymentReceiptPdfData(
                                                 studentName = student.fullName,
                                                 teacherName = teacherName,
-                                                transaction = transaction,
-                                                dueAmount = uiState.monthlyPayment?.amount ?: 0.0,
-                                                currentRemainingAmount = uiState.monthlyPayment?.remainingAmount ?: 0.0,
-                                                officialReceipt = officialReceipt
+                                                receipt = officialReceipt
                                             )
                                             val file = PaymentReceiptPdfExporter.create(context, receipt)
                                             if (file != null) {
