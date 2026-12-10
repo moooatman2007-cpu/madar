@@ -14,6 +14,7 @@ import com.example.core.model.Homework
 import com.example.core.model.HomeworkStatus
 import com.example.core.model.LessonPayment
 import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.PaymentReceipt
 import com.example.core.model.Recitation
 import com.example.core.model.RecitationSummary
 import com.example.core.model.Student
@@ -81,6 +82,7 @@ data class StudentDetailUiState(
     // Payment State
     val monthlyPayment: LessonPayment? = null,
     val paymentTransactions: List<LessonPaymentTransaction> = emptyList(),
+    val paymentReceipts: List<PaymentReceipt> = emptyList(),
     val isPaymentPaid: Boolean = false,
     val isTogglingPayment: Boolean = false,
 
@@ -462,10 +464,12 @@ class StudentDetailViewModel(
                 launch {
                     val payment = paymentRepository.getPaymentForStudent(studentId, year, month)
                     val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
+                    val receipts = paymentRepository.getPaymentReceipts(studentId, year, month)
                     _uiState.update {
                         it.copy(
                             monthlyPayment = payment,
                             paymentTransactions = transactions,
+                            paymentReceipts = receipts,
                             isPaymentPaid = payment?.isPaid ?: false
                         )
                     }
@@ -503,10 +507,12 @@ class StudentDetailViewModel(
                 if (result.isSuccess) {
                     val saved = result.getOrThrow()
                     val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
+                    val receipts = paymentRepository.getPaymentReceipts(studentId, year, month)
                     _uiState.update {
                         it.copy(
                             monthlyPayment = saved.payment,
                             paymentTransactions = transactions,
+                            paymentReceipts = receipts,
                             isPaymentPaid = saved.payment.isPaid
                         )
                     }
