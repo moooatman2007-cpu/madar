@@ -52,6 +52,7 @@ import com.example.ui.students.StudentBarcodesScreen
 import com.example.ui.attendance.FastAttendanceScreen
 import com.example.ui.start_lesson.StartLessonScreen
 import com.example.ui.groups.GroupsScreen
+import com.example.ui.payments.SmartPaymentsScreen
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.status.SessionStatus
 
@@ -403,7 +404,16 @@ fun MainAppNavigation(
                 ReportsScreen(
                     onNavigateToStudentDetail = { studentId ->
                         navController.navigate(Screen.StudentDetail.createRoute(studentId))
+                    },
+                    onNavigateToPaymentManagement = {
+                        navController.navigate(Screen.SmartPayments.route)
                     }
+                )
+            }
+
+            composable(Screen.SmartPayments.route) {
+                SmartPaymentsScreen(
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 
@@ -525,6 +535,9 @@ fun MainAppNavigation(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToEdit = { id ->
                         navController.navigate(Screen.EditStudent.createRoute(id))
+                    },
+                    onNavigateToPaymentManagement = {
+                        navController.navigate(Screen.SmartPayments.route)
                     }
                 )
             }

@@ -42,6 +42,7 @@ import java.util.Locale
 @Composable
 fun ReportsScreen(
     onNavigateToStudentDetail: (String) -> Unit,
+    onNavigateToPaymentManagement: () -> Unit = {},
     viewModel: ReportsViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
@@ -72,6 +73,9 @@ fun ReportsScreen(
             TopAppBar(
                 title = { Text("📊 التقارير والإحصائيات", fontWeight = FontWeight.Bold) },
                 actions = {
+                    IconButton(onClick = onNavigateToPaymentManagement) {
+                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = "إدارة التحصيل")
+                    }
                     if (uiState.selectedTab == ReportsTab.STUDENT) {
                         IconButton(onClick = { showDateRangePicker = true }) {
                             Icon(Icons.Default.DateRange, contentDescription = "فترة التقرير")

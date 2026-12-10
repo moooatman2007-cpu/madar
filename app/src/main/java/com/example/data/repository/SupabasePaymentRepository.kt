@@ -295,8 +295,61 @@ class SupabasePaymentRepository(
         }
 
         if (remoteRows != null) {
+            val localPayments = paymentDao?.getPaymentsByMonthSync(teacherId, year, month).orEmpty().associateBy { it.studentId }
+            val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
+            val localStudentsById = localStudents.associateBy { it.studentId }
+            val localTransactions = transactionDao?.getForPeriod(teacherId, year, month).orEmpty().groupBy { it.studentId }
+
+            val mergedRows = remoteRows.map { remote ->
+                val cachedPayment = localPayments[remote.studentId]
+                val cachedTransactions = localTransactions[remote.studentId].orEmpty()
+                val due = maxOf(remote.dueAmount, cachedPayment?.amount ?: 0.0)
+                val paid = maxOf(remote.paidAmount, cachedPayment?.paidAmount ?: 0.0)
+                val remaining = money((due - paid).coerceAtLeast(0.0))
+                remote.copy(
+                    dueAmount = due,
+                    paidAmount = paid,
+                    remainingAmount = remaining,
+                    paymentStatus = when {
+                        due > 0.0 && remaining <= 0.0 -> "PAID"
+                        paid > 0.0 -> "PARTIAL"
+                        else -> "UNPAID"
+                    },
+                    transactionCount = maxOf(remote.transactionCount, cachedTransactions.size),
+                    transactionTotal = maxOf(remote.transactionTotal, cachedTransactions.sumOf { it.transactionAmount })
+                )
+            }.toMutableList()
+
+            val remoteStudentIds = remoteRows.map { it.studentId }.toSet()
+            localStudents.filter { it.studentId !in remoteStudentIds }.forEach { student ->
+                val payment = localPayments[student.studentId]
+                val due = payment?.amount ?: 0.0
+                val paid = payment?.paidAmount ?: 0.0
+                mergedRows += PaymentCollectionRow(
+                    monthlyPaymentId = payment?.paymentId,
+                    teacherId = teacherId,
+                    studentId = student.studentId,
+                    fullName = student.fullName,
+                    studentCode = student.studentCode,
+                    gradeId = student.gradeId,
+                    groupId = student.groupId,
+                    year = year,
+                    month = month,
+                    dueAmount = due,
+                    paidAmount = paid,
+                    remainingAmount = (due - paid).coerceAtLeast(0.0),
+                    paymentStatus = when {
+                        due > 0.0 && paid >= due -> "PAID"
+                        paid > 0.0 -> "PARTIAL"
+                        else -> "UNPAID"
+                    },
+                    transactionCount = localTransactions[student.studentId].orEmpty().size,
+                    transactionTotal = localTransactions[student.studentId].orEmpty().sumOf { it.transactionAmount }
+                )
+            }
+
             if (com.example.data.auth.AccountSessionManager.isSessionActive(teacherId)) {
-                paymentDao?.upsertPayments(remoteRows.map { row ->
+                paymentDao?.upsertPayments(mergedRows.filter { it.hasDue }.map { row ->
                     PaymentEntity(
                         paymentId = row.monthlyPaymentId ?: "${row.studentId}_${year}_${month}",
                         studentId = row.studentId,
@@ -311,7 +364,7 @@ class SupabasePaymentRepository(
                     )
                 })
             }
-            return@withContext remoteRows
+            return@withContext mergedRows
         }
 
         val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
@@ -366,9 +419,9 @@ class SupabasePaymentRepository(
             ?.map { it.toReceipt(isPendingSync = true) }.orEmpty()
         if (remote == null) return@withContext local.sortedByDescending { it.paidAt }
 
-        val merged = (remote + local).associateBy { it.transactionId }.values
+        val remoteIds = remote.map { it.transactionId }.toSet()
+        (remote + local.filterNot { it.transactionId in remoteIds })
             .sortedByDescending { it.paidAt }
-        merged
     }
 
     override suspend fun setGroupMonthlyDues(
@@ -561,12 +614,12 @@ class SupabasePaymentRepository(
         val user = client.auth.currentUserOrNull()
         val teacherId = SupabaseClientProvider.mockTeacherId ?: user?.id
             ?: return@withContext Result.failure(IllegalStateException("انتهت الجلسة، يرجى تسجيل الدخول مجددًا."))
-        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {
-            return@withContext Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
-        }
         val candidates = selectedRows.filter { it.groupId == groupId && it.remainingAmount > 0.0 }
         if (groupId.isBlank() || candidates.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("حدد طالبًا واحدًا على الأقل لديه مبلغ مستحق."))
+        }
+        if (paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other")) {
+            return@withContext Result.failure(IllegalArgumentException("طريقة الدفع غير مدعومة."))
         }
         if (candidates.map { it.studentId }.distinct().size != candidates.size) {
             return@withContext Result.failure(IllegalArgumentException("تم تكرار طالب في قائمة التحصيل."))
@@ -582,17 +635,11 @@ class SupabasePaymentRepository(
             candidates.forEach { row ->
                 val current = db.paymentDao().getPaymentForStudentSync(teacherId, row.studentId, year, month)
                 val alreadyPaid = maxOf(row.paidAmount, current?.paidAmount ?: 0.0)
-                val maximumRemaining = money((row.dueAmount - alreadyPaid).coerceAtLeast(0.0))
-                val requestedAmount = money(row.remainingAmount)
-                if (requestedAmount <= 0.0) return@forEach
-                if (requestedAmount > maximumRemaining + 0.001) {
-                    throw IllegalArgumentException("مبلغ التحصيل أكبر من المتبقي للطالب ${row.fullName}.")
-                }
+                val remaining = money((row.dueAmount - alreadyPaid).coerceAtLeast(0.0))
+                if (remaining <= 0.0) return@forEach
                 val transactionId = UUID.randomUUID().toString()
                 val idem = UUID.randomUUID().toString()
-                val totalPaid = money(alreadyPaid + requestedAmount)
-                val balanceAfter = money((row.dueAmount - totalPaid).coerceAtLeast(0.0))
-                val fullyPaid = balanceAfter <= 0.001
+                val totalPaid = money(alreadyPaid + remaining)
                 val receipt = PaymentReceipt(
                     transactionId = transactionId,
                     collectionBatchId = batchId,
@@ -608,10 +655,10 @@ class SupabasePaymentRepository(
                     year = year,
                     month = month,
                     dueAmount = money(row.dueAmount),
-                    transactionAmount = requestedAmount,
+                    transactionAmount = remaining,
                     totalPaidToDate = totalPaid,
-                    currentRemainingAmount = balanceAfter,
-                    balanceAfter = balanceAfter,
+                    currentRemainingAmount = 0.0,
+                    balanceAfter = 0.0,
                     paymentMethod = paymentMethod,
                     note = "تحصيل جماعي",
                     paidAt = paidAt,
@@ -624,7 +671,7 @@ class SupabasePaymentRepository(
                     transactionId = transactionId,
                     idempotencyKey = idem,
                     dueAmount = money(row.dueAmount),
-                    amount = requestedAmount,
+                    amount = remaining,
                     paymentMethod = paymentMethod,
                     note = "تحصيل جماعي"
                 )
@@ -652,8 +699,8 @@ class SupabasePaymentRepository(
                             month = month,
                             amount = receipt.dueAmount,
                             paidAmount = receipt.totalPaidToDate,
-                            isPaid = receipt.balanceAfter <= 0.001,
-                            paidAt = if (receipt.balanceAfter <= 0.001) paidAt else null,
+                            isPaid = true,
+                            paidAt = paidAt,
                             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                             updatedAt = System.currentTimeMillis()
                         )

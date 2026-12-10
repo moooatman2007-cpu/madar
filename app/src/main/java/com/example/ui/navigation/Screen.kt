@@ -20,6 +20,7 @@ sealed class Screen(val route: String) {
         }
     }
     data object Reports : Screen("reports")
+    data object SmartPayments : Screen("smart_payments")
     data object More : Screen("more")
     data object TeacherProfile : Screen("teacher_profile")
     data object AddStudent : Screen("add_student?gradeId={gradeId}") {

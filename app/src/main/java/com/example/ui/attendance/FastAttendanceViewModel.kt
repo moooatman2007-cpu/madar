@@ -303,15 +303,7 @@ class FastAttendanceViewModel(
         val month = currentState.currentMonth
         val oldPayment = currentState.paymentsMap[studentId]
         val oldIsPaid = oldPayment?.isPaid ?: false
-        if (oldIsPaid) {
-            _uiState.update { it.copy(errorMessage = "تم سداد هذا الشهر بالفعل. لا يمكن حذف دفعة مسجلة من شاشة الحضور.") }
-            return
-        }
-        if ((oldPayment?.amount ?: 0.0) <= 0.0) {
-            _uiState.update { it.copy(errorMessage = "أدخل قيمة الاشتراك من تبويب الدفع أولاً، ثم يمكنك تحصيل المتبقي.") }
-            return
-        }
-        val newIsPaid = true
+        val newIsPaid = !oldIsPaid
 
         // 1. Optimistic UI update
         val updatedPayment = (oldPayment ?: LessonPayment(

@@ -23,7 +23,6 @@ import com.example.data.local.mapper.toEntity
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
-import kotlinx.serialization.encodeToJsonElement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
@@ -410,9 +409,7 @@ class OutboxSyncWorker(
                     throw IllegalStateException("Payment transaction outbox identity mismatch")
                 }
                 // Stable transaction and idempotency IDs make WorkManager retries safe.
-                val rpcParameters: kotlinx.serialization.json.JsonObject =
-                    json.encodeToJsonElement(com.example.core.model.RecordLessonPaymentRequest.serializer(), request).jsonObject
-                client.postgrest.rpc("record_lesson_payment", parameters = rpcParameters)
+                client.postgrest.rpc("record_lesson_payment", json.parseToJsonElement(json.encodeToString(request)).jsonObject)
             }
             "PAYMENT_BATCH" -> {
                 if (opType != "BATCH") {
@@ -422,9 +419,7 @@ class OutboxSyncWorker(
                 if (request.teacherId != (op.teacherId ?: request.teacherId) || request.batchId != entityId) {
                     throw IllegalStateException("Payment batch outbox identity mismatch")
                 }
-                val rpcParameters: kotlinx.serialization.json.JsonObject =
-                    json.encodeToJsonElement(com.example.core.model.RecordLessonPaymentBatchRequest.serializer(), request).jsonObject
-                client.postgrest.rpc("record_lesson_payment_batch", parameters = rpcParameters)
+                client.postgrest.rpc("record_lesson_payment_batch", json.parseToJsonElement(json.encodeToString(request)).jsonObject)
             }
             "PAYMENT_DUES" -> {
                 if (opType != "SET") {
@@ -434,9 +429,7 @@ class OutboxSyncWorker(
                 if (request.teacherId != (op.teacherId ?: request.teacherId)) {
                     throw IllegalStateException("Monthly dues outbox tenant mismatch")
                 }
-                val rpcParameters: kotlinx.serialization.json.JsonObject =
-                    json.encodeToJsonElement(com.example.core.model.SetMonthlyPaymentDuesRequest.serializer(), request).jsonObject
-                client.postgrest.rpc("set_monthly_payment_dues", parameters = rpcParameters)
+                client.postgrest.rpc("set_monthly_payment_dues", json.parseToJsonElement(json.encodeToString(request)).jsonObject)
             }
             "PAYMENT" -> {
                 when (opType) {
