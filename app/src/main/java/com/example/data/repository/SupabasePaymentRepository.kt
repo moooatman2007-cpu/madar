@@ -213,35 +213,37 @@ class SupabasePaymentRepository : PaymentRepository {
         } catch (error: Exception) {
             if (!isNetworkFailure(error)) return@withContext Result.failure(error)
             try {
-                val existing = db.paymentDao().getPaymentsByMonthSync(teacherId, year, month)
-                    .map { it.toDomain() }.associateBy { it.studentId }
                 val now = System.currentTimeMillis()
-                val localPayments = items.map { item ->
-                    val old = existing[item.studentId]
-                    if (old != null && old.paidAmount > item.dueAmount + MONEY_EPSILON) {
-                        return@withContext Result.failure(
-                            IllegalArgumentException("لا يمكن تخفيض مستحق أحد الطلاب إلى أقل من إجمالي ما تم تحصيله.")
-                        )
-                    }
-                    val paid = old?.paidAmount ?: 0.0
-                    LessonPayment(
-                        paymentId = old?.paymentId
-                            ?: (LOCAL_PAYMENT_PREFIX + teacherId + ":" + item.studentId + ":" + year + ":" + month),
-                        studentId = item.studentId,
-                        teacherId = teacherId,
-                        year = year,
-                        month = month,
-                        amount = item.dueAmount,
-                        paidAmount = paid,
-                        isPaid = item.dueAmount > 0.0 && paid + MONEY_EPSILON >= item.dueAmount,
-                        paidAt = old?.paidAt,
-                        createdAt = old?.createdAt ?: now,
-                        updatedAt = now
-                    )
-                }
+                val localPayments = mutableListOf<LessonPayment>()
                 val written = AccountSessionManager.runIfSessionActive(teacherId) {
                     db.withTransaction {
-                        db.paymentDao().upsertPayments(localPayments.map { it.toEntity() })
+                        val existing = db.paymentDao().getPaymentsByMonthSync(teacherId, year, month)
+                            .map { it.toDomain() }.associateBy { it.studentId }
+                        val mapped = items.map { item ->
+                            val old = existing[item.studentId]
+                            if (old != null && old.paidAmount > item.dueAmount + MONEY_EPSILON) {
+                                throw IllegalArgumentException(
+                                    "لا يمكن تخفيض مستحق أحد الطلاب إلى أقل من إجمالي ما تم تحصيله."
+                                )
+                            }
+                            val paid = old?.paidAmount ?: 0.0
+                            LessonPayment(
+                                paymentId = old?.paymentId
+                                    ?: (LOCAL_PAYMENT_PREFIX + teacherId + ":" + item.studentId + ":" + year + ":" + month),
+                                studentId = item.studentId,
+                                teacherId = teacherId,
+                                year = year,
+                                month = month,
+                                amount = item.dueAmount,
+                                paidAmount = paid,
+                                isPaid = item.dueAmount > 0.0 && paid + MONEY_EPSILON >= item.dueAmount,
+                                paidAt = old?.paidAt,
+                                createdAt = old?.createdAt ?: now,
+                                updatedAt = now
+                            )
+                        }
+                        localPayments.addAll(mapped)
+                        db.paymentDao().upsertPayments(mapped.map { it.toEntity() })
                         db.outboxDao().insertOperation(
                             OutboxEntity(
                                 id = UUID.randomUUID().toString(),
@@ -331,6 +333,9 @@ class SupabasePaymentRepository : PaymentRepository {
                 return@withContext Result.failure(IllegalStateException("انتهت الجلسة قبل تأكيد التحصيل الجماعي."))
             }
             db.withTransaction {
+                items.forEach { item ->
+                    db.paymentDao().deleteForStudentPeriod(teacherId, item.studentId, year, month)
+                }
                 db.paymentDao().upsertPayments(results.map { it.payment.toEntity() })
                 db.paymentTransactionDao().upsertAll(results.map { it.transaction.toEntity() })
             }
