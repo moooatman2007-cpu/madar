@@ -652,11 +652,16 @@ class SupabasePaymentRepository(
             candidates.forEach { row ->
                 val current = db.paymentDao().getPaymentForStudentSync(teacherId, row.studentId, year, month)
                 val alreadyPaid = maxOf(row.paidAmount, current?.paidAmount ?: 0.0)
-                val remaining = money((row.dueAmount - alreadyPaid).coerceAtLeast(0.0))
-                if (remaining <= 0.0) return@forEach
+                val maximumRemaining = money((row.dueAmount - alreadyPaid).coerceAtLeast(0.0))
+                val requestedAmount = money(row.remainingAmount)
+                if (requestedAmount <= 0.0) return@forEach
+                if (requestedAmount > maximumRemaining + 0.001) {
+                    throw IllegalArgumentException("مبلغ التحصيل أكبر من المتبقي للطالب ${row.fullName}.")
+                }
                 val transactionId = UUID.randomUUID().toString()
                 val idem = UUID.randomUUID().toString()
-                val totalPaid = money(alreadyPaid + remaining)
+                val totalPaid = money(alreadyPaid + requestedAmount)
+                val balanceAfter = money((row.dueAmount - totalPaid).coerceAtLeast(0.0))
                 val receipt = PaymentReceipt(
                     transactionId = transactionId,
                     collectionBatchId = batchId,
@@ -672,10 +677,10 @@ class SupabasePaymentRepository(
                     year = year,
                     month = month,
                     dueAmount = money(row.dueAmount),
-                    transactionAmount = remaining,
+                    transactionAmount = requestedAmount,
                     totalPaidToDate = totalPaid,
-                    currentRemainingAmount = 0.0,
-                    balanceAfter = 0.0,
+                    currentRemainingAmount = balanceAfter,
+                    balanceAfter = balanceAfter,
                     paymentMethod = paymentMethod,
                     note = "تحصيل جماعي",
                     paidAt = paidAt,
@@ -688,7 +693,7 @@ class SupabasePaymentRepository(
                     transactionId = transactionId,
                     idempotencyKey = idem,
                     dueAmount = money(row.dueAmount),
-                    amount = remaining,
+                    amount = requestedAmount,
                     paymentMethod = paymentMethod,
                     note = "تحصيل جماعي"
                 )
@@ -716,8 +721,8 @@ class SupabasePaymentRepository(
                             month = month,
                             amount = receipt.dueAmount,
                             paidAmount = receipt.totalPaidToDate,
-                            isPaid = true,
-                            paidAt = paidAt,
+                            isPaid = receipt.balanceAfter <= 0.001,
+                            paidAt = if (receipt.balanceAfter <= 0.001) paidAt else null,
                             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                             updatedAt = System.currentTimeMillis()
                         )

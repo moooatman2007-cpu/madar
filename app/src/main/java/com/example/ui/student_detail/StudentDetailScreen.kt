@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,11 +49,15 @@ import com.example.ui.student_detail.tabs.ExamsTab
 import com.example.ui.student_detail.tabs.HomeworkTab
 import com.example.ui.student_detail.tabs.MonthlyReportTab
 import com.example.ui.student_detail.tabs.PaymentsTab
+import com.example.data.repository.RepositoryProvider
+import com.example.util.PaymentReceiptPdfData
+import com.example.util.PaymentReceiptPdfExporter
 import com.example.ui.student_detail.tabs.RecitationsTab
 import com.example.ui.student_detail.tabs.StudentProfileInfoTab
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.Dimens
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,13 +65,13 @@ fun StudentDetailScreen(
     studentId: String,
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (String) -> Unit,
-    onNavigateToPaymentManagement: () -> Unit = {},
     viewModel: StudentDetailViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(studentId) {
         viewModel.loadStudent(studentId)
@@ -227,8 +232,28 @@ fun StudentDetailScreen(
                                     student = student,
                                     monthNameAr = uiState.monthNameAr,
                                     monthlyPayment = uiState.monthlyPayment,
+                                    paymentReceipts = uiState.paymentReceipts,
+                                    isToggling = uiState.isTogglingPayment,
                                     onNavigateMonth = viewModel::navigateMonth,
-                                    onOpenCollection = onNavigateToPaymentManagement
+                                    onRecordPayment = viewModel::recordPayment,
+                                    onShareReceipt = { officialReceipt ->
+                                        scope.launch {
+                                            val teacherName = runCatching {
+                                                RepositoryProvider.teacherRepository.fetchCurrentTeacher()?.fullName.orEmpty()
+                                            }.getOrDefault("")
+                                            val receipt = PaymentReceiptPdfData(
+                                                studentName = student.fullName,
+                                                teacherName = teacherName,
+                                                receipt = officialReceipt
+                                            )
+                                            val file = PaymentReceiptPdfExporter.create(context, receipt)
+                                            if (file != null) {
+                                                PaymentReceiptPdfExporter.share(context, file)
+                                            } else {
+                                                Toast.makeText(context, "تعذر إنشاء إيصال PDF.", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
                                 )
                             }
                             StudentDetailTab.ATTENDANCE -> {

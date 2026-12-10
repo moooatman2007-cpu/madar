@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import com.example.core.model.EducationalStages
 import com.example.core.model.Group
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +46,8 @@ fun GroupsScreen(
     var isStageFilterExpanded by remember { mutableStateOf(false) }
     var isGradeFilterExpanded by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var paymentGroup by remember { mutableStateOf<Group?>(null) }
 
     LaunchedEffect(uiState.actionMessage) {
         uiState.actionMessage?.let { msg ->
@@ -246,7 +250,8 @@ fun GroupsScreen(
                             onEdit = { viewModel.openEditDialog(group) },
                             onDelete = { viewModel.requestDeleteGroup(group) },
                             onToggleActive = { viewModel.toggleGroupActive(group) },
-                            onStartAttendance = { onStartAttendance(group.id, group.name) }
+                            onStartAttendance = { onStartAttendance(group.id, group.name) },
+                            onCollectPayments = { paymentGroup = group }
                         )
                     }
                 }
@@ -258,6 +263,16 @@ fun GroupsScreen(
             AddEditGroupDialog(
                 uiState = uiState,
                 viewModel = viewModel
+            )
+        }
+
+        paymentGroup?.let { group ->
+            GroupPaymentCollectionDialog(
+                group = group,
+                onDismiss = { paymentGroup = null },
+                onSaved = { message ->
+                    scope.launch { snackbarHostState.showSnackbar(message) }
+                }
             )
         }
 
@@ -328,7 +343,8 @@ fun GroupCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onToggleActive: () -> Unit,
-    onStartAttendance: () -> Unit
+    onStartAttendance: () -> Unit,
+    onCollectPayments: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("group_card_${group.id}"),
@@ -462,6 +478,17 @@ fun GroupCard(
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
+
+                OutlinedButton(
+                    onClick = onCollectPayments,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("collect_group_payments_btn_${group.id}")
+                ) {
+                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("التحصيل", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                }
 
                 Button(
                     onClick = onStartAttendance,
