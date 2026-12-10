@@ -226,10 +226,10 @@ fun StudentDetailScreen(
                                     student = student,
                                     monthNameAr = uiState.monthNameAr,
                                     monthlyPayment = uiState.monthlyPayment,
-                                    isPaid = uiState.isPaymentPaid,
+                                    paymentTransactions = uiState.paymentTransactions,
                                     isToggling = uiState.isTogglingPayment,
                                     onNavigateMonth = viewModel::navigateMonth,
-                                    onTogglePayment = viewModel::toggleMonthlyPayment
+                                    onRecordPayment = viewModel::recordPayment
                                 )
                             }
                             StudentDetailTab.ATTENDANCE -> {
