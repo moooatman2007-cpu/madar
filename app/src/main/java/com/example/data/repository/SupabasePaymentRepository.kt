@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.IOException
 import java.util.UUID
 
@@ -203,8 +204,10 @@ class SupabasePaymentRepository : PaymentRepository {
         )
 
         try {
-            val response = client.postgrest.rpc("record_lesson_payment", request)
-                .decodeAs<RecordLessonPaymentResponse>()
+            val response = client.postgrest.rpc(
+                "record_lesson_payment",
+                json.encodeToJsonElement(request).jsonObject
+            ).decodeSingle<RecordLessonPaymentResponse>()
             val payment = response.payment.toLessonPayment()
             val transaction = response.transaction.toDomain()
             if (!AccountSessionManager.isSessionActive(teacherId)) {
