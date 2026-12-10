@@ -24,6 +24,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 class OutboxSyncWorker(
     context: Context,
@@ -408,7 +409,7 @@ class OutboxSyncWorker(
                     throw IllegalStateException("Payment transaction outbox identity mismatch")
                 }
                 // Stable transaction and idempotency IDs make WorkManager retries safe.
-                client.postgrest.rpc("record_lesson_payment", request)
+                client.postgrest.rpc("record_lesson_payment", json.encodeToJsonElement(com.example.core.model.RecordLessonPaymentRequest.serializer(), request).jsonObject)
             }
             "PAYMENT_BATCH" -> {
                 if (opType != "BATCH") {
@@ -418,7 +419,7 @@ class OutboxSyncWorker(
                 if (request.teacherId != (op.teacherId ?: request.teacherId) || request.batchId != entityId) {
                     throw IllegalStateException("Payment batch outbox identity mismatch")
                 }
-                client.postgrest.rpc("record_lesson_payment_batch", request)
+                client.postgrest.rpc("record_lesson_payment_batch", json.encodeToJsonElement(com.example.core.model.RecordLessonPaymentBatchRequest.serializer(), request).jsonObject)
             }
             "PAYMENT_DUES" -> {
                 if (opType != "SET") {
@@ -428,7 +429,7 @@ class OutboxSyncWorker(
                 if (request.teacherId != (op.teacherId ?: request.teacherId)) {
                     throw IllegalStateException("Monthly dues outbox tenant mismatch")
                 }
-                client.postgrest.rpc("set_monthly_payment_dues", request)
+                client.postgrest.rpc("set_monthly_payment_dues", json.encodeToJsonElement(com.example.core.model.SetMonthlyPaymentDuesRequest.serializer(), request).jsonObject)
             }
             "PAYMENT" -> {
                 when (opType) {
