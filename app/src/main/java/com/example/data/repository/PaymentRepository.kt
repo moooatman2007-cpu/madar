@@ -19,14 +19,15 @@ interface PaymentRepository {
         amount: Double,
         paymentMethod: String,
         note: String? = null
-    ): Result<RecordLessonPaymentResult>
+    ): Result<RecordLessonPaymentResult> =
+        Result.failure(UnsupportedOperationException("Payment ledger is not supported by this repository."))
 
     /** Returns the immutable payment transaction history for the selected student and period. */
     suspend fun getPaymentTransactions(
         studentId: String,
         year: Int,
         month: Int
-    ): List<LessonPaymentTransaction>
+    ): List<LessonPaymentTransaction> = emptyList()
 
     /** Backward-compatible mark-paid operation. Unmarking a payment is intentionally rejected. */
     suspend fun setPaymentStatus(
