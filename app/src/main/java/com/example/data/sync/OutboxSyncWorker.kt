@@ -399,6 +399,37 @@ class OutboxSyncWorker(
                     }
                 }
             }
+            "PAYMENT_TRANSACTION" -> {
+                if (opType != "INSERT") {
+                    throw IllegalArgumentException("Unsupported payment transaction operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.RecordLessonPaymentRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId) || request.transactionId != entityId) {
+                    throw IllegalStateException("Payment transaction outbox identity mismatch")
+                }
+                // Stable transaction and idempotency IDs make WorkManager retries safe.
+                client.postgrest.rpc("record_lesson_payment", request)
+            }
+            "PAYMENT_BATCH" -> {
+                if (opType != "BATCH") {
+                    throw IllegalArgumentException("Unsupported payment batch operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.RecordLessonPaymentBatchRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId) || request.batchId != entityId) {
+                    throw IllegalStateException("Payment batch outbox identity mismatch")
+                }
+                client.postgrest.rpc("record_lesson_payment_batch", request)
+            }
+            "PAYMENT_DUES" -> {
+                if (opType != "SET") {
+                    throw IllegalArgumentException("Unsupported monthly dues operation: $opType")
+                }
+                val request = json.decodeFromString<com.example.core.model.SetMonthlyPaymentDuesRequest>(op.payload)
+                if (request.teacherId != (op.teacherId ?: request.teacherId)) {
+                    throw IllegalStateException("Monthly dues outbox tenant mismatch")
+                }
+                client.postgrest.rpc("set_monthly_payment_dues", request)
+            }
             "PAYMENT" -> {
                 when (opType) {
                     "UPSERT" -> {
