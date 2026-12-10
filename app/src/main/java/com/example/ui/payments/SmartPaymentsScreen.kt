@@ -784,7 +784,6 @@ private fun RecordPaymentDialog(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
                     label = { Text("المبلغ المحصل") },
-                    suffix = { Text("جنيه") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = !valid
@@ -833,8 +832,7 @@ private fun SetGroupDuesDialog(
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("الاشتراك لكل طالب") },
-                    suffix = { Text("جنيه") },
+                    label = { Text("الاشتراك لكل طالب (جنيه)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
