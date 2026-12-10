@@ -106,27 +106,34 @@ class LessonPaymentTest {
     }
 
     @Test
-    fun testSetAndTogglePaymentStatus() = runTest {
+    fun testPartialAndRepeatedPaymentsPreserveLedger() = runTest {
         val studentId = "student_toggle_01"
         val year = 2026
         val month = 9
 
-        // 1. Initial toggle -> becomes Paid
-        val firstToggle = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
-        assertTrue(firstToggle.isSuccess)
-        val paidPayment = firstToggle.getOrNull()
-        assertNotNull(paidPayment)
-        assertTrue(paidPayment!!.isPaid)
-        assertEquals(200.0, paidPayment.amount, 0.001)
-        assertNotNull(paidPayment.paidAt)
+        val first = paymentRepo.recordPayment(studentId, year, month, 200.0, 75.0, "cash")
+        assertTrue(first.isSuccess)
+        val firstResult = first.getOrThrow()
+        assertEquals(75.0, firstResult.payment.paidAmount, 0.001)
+        assertEquals(125.0, firstResult.payment.remainingAmount, 0.001)
+        assertFalse(firstResult.payment.isPaid)
 
-        // 2. Second toggle -> becomes Unpaid
-        val secondToggle = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
-        assertTrue(secondToggle.isSuccess)
-        val unpaidPayment = secondToggle.getOrNull()
-        assertNotNull(unpaidPayment)
-        assertFalse(unpaidPayment!!.isPaid)
-        assertNull(unpaidPayment.paidAt)
+        val second = paymentRepo.recordPayment(studentId, year, month, 200.0, 125.0, "bank_transfer")
+        assertTrue(second.isSuccess)
+        val fullyPaid = second.getOrThrow().payment
+        assertTrue(fullyPaid.isPaid)
+        assertEquals(200.0, fullyPaid.paidAmount, 0.001)
+        assertEquals(0.0, fullyPaid.remainingAmount, 0.001)
+
+        val history = paymentRepo.getPaymentTransactions(studentId, year, month)
+        assertEquals(2, history.size)
+        assertEquals(200.0, history.sumOf { it.amount }, 0.001)
+
+        // An old toggle action must never erase an immutable collection record.
+        val reverseAttempt = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
+        assertTrue(reverseAttempt.isFailure)
+        assertTrue(paymentRepo.getPaymentForStudent(studentId, year, month)!!.isPaid)
+        assertEquals(2, paymentRepo.getPaymentTransactions(studentId, year, month).size)
     }
 
     @Test
