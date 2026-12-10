@@ -298,7 +298,6 @@ class SupabasePaymentRepository(
         if (remoteRows != null) {
             val localPayments = paymentDao?.getPaymentsByMonthSync(teacherId, year, month).orEmpty().associateBy { it.studentId }
             val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
-            val localStudentsById = localStudents.associateBy { it.studentId }
             val localTransactions = transactionDao?.getForPeriod(teacherId, year, month).orEmpty().groupBy { it.studentId }
 
             val mergedRows = remoteRows.map { remote ->
@@ -371,10 +370,21 @@ class SupabasePaymentRepository(
 
         val localStudents = studentDao?.getAllStudentsSync(teacherId)?.map { it.toDomain() }.orEmpty()
         val localPayments = paymentDao?.getPaymentsByMonthSync(teacherId, year, month).orEmpty().associateBy { it.studentId }
+        val localTransactions = transactionDao?.getForPeriod(teacherId, year, month).orEmpty().groupBy { it.studentId }
+        val database = runCatching { DatabaseProvider.getDatabase() }.getOrNull()
         localStudents.map { student ->
             val payment = localPayments[student.studentId]
             val due = payment?.amount ?: 0.0
             val paid = payment?.paidAmount ?: 0.0
+            val transactions = localTransactions[student.studentId].orEmpty()
+            val gradeName = runCatching {
+                database?.gradeDao()?.getGradeById(teacherId, student.gradeId)?.toDomain()?.name
+            }.getOrNull().orEmpty()
+            val groupName = student.groupId?.let { groupId ->
+                runCatching {
+                    database?.groupDao()?.getGroupById(teacherId, groupId)?.toDomain()?.name
+                }.getOrNull()
+            }
             PaymentCollectionRow(
                 monthlyPaymentId = payment?.paymentId,
                 teacherId = teacherId,
@@ -382,7 +392,9 @@ class SupabasePaymentRepository(
                 fullName = student.fullName,
                 studentCode = student.studentCode,
                 gradeId = student.gradeId,
+                gradeName = gradeName,
                 groupId = student.groupId,
+                groupName = groupName,
                 year = year,
                 month = month,
                 dueAmount = due,
@@ -393,6 +405,8 @@ class SupabasePaymentRepository(
                     paid > 0.0 -> "PARTIAL"
                     else -> "UNPAID"
                 },
+                transactionCount = transactions.size,
+                transactionTotal = transactions.sumOf { it.transactionAmount },
                 isOverdue = YearMonth.of(year, month).isBefore(YearMonth.now()) && due > paid
             )
         }
