@@ -1,6 +1,10 @@
 package com.example.data.repository
 
 import com.example.core.model.LessonPayment
+import com.example.core.model.SetMonthlyPaymentDuesResponse
+import com.example.core.model.MonthlyPaymentDueItem
+import com.example.core.model.BatchPaymentResult
+import com.example.core.model.BatchPaymentItem
 import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.RecordLessonPaymentResult
 import kotlinx.coroutines.flow.Flow
@@ -106,6 +110,146 @@ class MockPaymentRepository(
         }
         transactions.update { it + transaction }
         Result.success(RecordLessonPaymentResult(payment, transaction, queuedOffline = false))
+    }
+
+    override suspend fun setMonthlyPaymentDues(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<MonthlyPaymentDueItem>
+    ): Result<SetMonthlyPaymentDuesResponse> = ledgerMutex.withLock {
+        if (groupId.isBlank() || year < 2020 || month !in 1..12 ||
+            items.isEmpty() || items.size > 500 ||
+            items.map { it.studentId }.distinct().size != items.size ||
+            items.any { it.studentId.isBlank() || !it.dueAmount.isFinite() || it.dueAmount <= 0.0 }
+        ) {
+            return@withLock Result.failure(IllegalArgumentException("بيانات مستحقات المجموعة غير صحيحة."))
+        }
+        val current = payments.value.associateBy { it.studentId to it.year to it.month }
+        for (item in items) {
+            val old = current[item.studentId to year to month]
+            if (old != null && old.paidAmount > item.dueAmount + 0.0001) {
+                return@withLock Result.failure(
+                    IllegalArgumentException("لا يمكن تخفيض مستحق طالب إلى أقل من إجمالي ما تم تحصيله.")
+                )
+            }
+        }
+        val now = System.currentTimeMillis()
+        val updated = items.map { item ->
+            val old = current[item.studentId to year to month]
+            val paid = old?.paidAmount ?: 0.0
+            LessonPayment(
+                paymentId = old?.paymentId ?: UUID.randomUUID().toString(),
+                studentId = item.studentId,
+                teacherId = old?.teacherId ?: "mock-teacher-id",
+                year = year,
+                month = month,
+                amount = item.dueAmount,
+                paidAmount = paid,
+                isPaid = item.dueAmount > 0.0 && paid + 0.0001 >= item.dueAmount,
+                paidAt = old?.paidAt,
+                createdAt = old?.createdAt ?: now,
+                updatedAt = now
+            )
+        }
+        payments.update { old ->
+            old.filterNot { payment ->
+                payment.year == year && payment.month == month &&
+                    items.any { it.studentId == payment.studentId }
+            } + updated
+        }
+        Result.success(
+            SetMonthlyPaymentDuesResponse(
+                teacherId = updated.first().teacherId,
+                groupId = groupId,
+                year = year,
+                month = month,
+                studentsCount = updated.size,
+                totalDue = updated.sumOf { it.amount }
+            )
+        )
+    }
+
+    override suspend fun recordBatchPayments(
+        groupId: String,
+        year: Int,
+        month: Int,
+        items: List<BatchPaymentItem>
+    ): Result<BatchPaymentResult> = ledgerMutex.withLock {
+        if (groupId.isBlank() || year < 2020 || month !in 1..12 ||
+            items.isEmpty() || items.size > 500 ||
+            items.map { it.studentId }.distinct().size != items.size
+        ) {
+            return@withLock Result.failure(IllegalArgumentException("بيانات التحصيل الجماعي غير صحيحة."))
+        }
+        val current = payments.value.associateBy { it.studentId to it.year to it.month }
+        for (item in items) {
+            val old = current[item.studentId to year to month]
+            val remaining = ((old?.amount ?: item.dueAmount) - (old?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+            if (item.studentId.isBlank() || !item.dueAmount.isFinite() || item.dueAmount <= 0.0 ||
+                !item.amount.isFinite() || item.amount <= 0.0 ||
+                item.paymentMethod !in setOf("cash", "bank_transfer", "mobile_wallet", "other") ||
+                item.amount > remaining + 0.0001 ||
+                (old != null && old.paidAmount > item.dueAmount + 0.0001)
+            ) {
+                return@withLock Result.failure(IllegalArgumentException("توجد دفعة غير صحيحة؛ لم يتم تسجيل أي دفعة من المجموعة."))
+            }
+        }
+        val batchId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val results = items.map { item ->
+            val old = current[item.studentId to year to month]
+            val paid = (old?.paidAmount ?: 0.0) + item.amount
+            val remaining = (item.dueAmount - paid).coerceAtLeast(0.0)
+            val paidAt = java.time.OffsetDateTime.now().toString()
+            val payment = LessonPayment(
+                paymentId = old?.paymentId ?: UUID.randomUUID().toString(),
+                studentId = item.studentId,
+                teacherId = old?.teacherId ?: "mock-teacher-id",
+                year = year,
+                month = month,
+                amount = item.dueAmount,
+                paidAmount = paid,
+                isPaid = remaining <= 0.0001,
+                paidAt = if (remaining <= 0.0001) paidAt else null,
+                createdAt = old?.createdAt ?: now,
+                updatedAt = now
+            )
+            val tx = LessonPaymentTransaction(
+                transactionId = UUID.randomUUID().toString(),
+                teacherId = payment.teacherId,
+                studentId = item.studentId,
+                monthlyPaymentId = payment.paymentId,
+                collectionBatchId = batchId,
+                balanceAfter = remaining,
+                year = year,
+                month = month,
+                amount = item.amount,
+                paymentMethod = item.paymentMethod,
+                note = item.note,
+                idempotencyKey = UUID.randomUUID().toString(),
+                paidAt = paidAt,
+                createdAt = now
+            )
+            RecordLessonPaymentResult(payment, tx, queuedOffline = false)
+        }
+        payments.update { old ->
+            old.filterNot { payment ->
+                payment.year == year && payment.month == month &&
+                    items.any { it.studentId == payment.studentId }
+            } + results.map { it.payment }
+        }
+        transactions.update { it + results.map { it.transaction } }
+        Result.success(
+            BatchPaymentResult(
+                batchId = batchId,
+                groupId = groupId,
+                transactionCount = results.size,
+                totalCollected = results.sumOf { it.transaction.amount },
+                results = results,
+                queuedOffline = false
+            )
+        )
     }
 
     override suspend fun setPaymentStatus(
