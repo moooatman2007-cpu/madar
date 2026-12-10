@@ -493,7 +493,7 @@ class OutboxSyncWorker(
                 }
                 val response = client.postgrest.rpc(
                     "record_lesson_payment_batch",
-                    json.encodeToJsonElement(RecordLessonPaymentRequest.serializer(), request).jsonObject
+                    json.encodeToJsonElement(RecordLessonPaymentBatchRequest.serializer(), request).jsonObject
                 ).decodeSingle<RecordLessonPaymentBatchResponse>()
                 if (response.results.size != request.items.size ||
                     response.transactionCount != request.items.size
@@ -523,7 +523,7 @@ class OutboxSyncWorker(
                 }
                 client.postgrest.rpc(
                     "set_monthly_payment_dues",
-                    json.encodeToJsonElement(RecordLessonPaymentRequest.serializer(), request).jsonObject
+                    json.encodeToJsonElement(SetMonthlyPaymentDuesRequest.serializer(), request).jsonObject
                 ).decodeSingle<SetMonthlyPaymentDuesResponse>()
                 val activeTeacherId = op.teacherId ?: request.teacherId
                 if (com.example.data.auth.AccountSessionManager.isSessionActive(activeTeacherId) && db != null) {
