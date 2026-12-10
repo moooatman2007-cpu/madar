@@ -21,7 +21,7 @@ import com.example.data.local.entity.*
         GroupEntity::class,
         GroupDayEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -112,6 +112,54 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_payment_transactions_teacher_id_student_id_year_month_paid_at ON payment_transactions (teacher_id, student_id, year, month, paid_at)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_payment_transactions_teacher_id_collection_batch_id ON payment_transactions (teacher_id, collection_batch_id)")
+            }
+        }
+
+        /**
+         * Reconciles legacy paid flags with the immutable transaction ledger.
+         * Older Room versions stored only is_paid, so a legacy paid row must be
+         * represented as fully paid. If ledger rows exist, their sum is authoritative.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    UPDATE payments
+                    SET paid_amount = CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM payment_transactions tx
+                            WHERE tx.teacher_id = payments.teacher_id
+                              AND tx.student_id = payments.student_id
+                              AND tx.year = payments.year
+                              AND tx.month = payments.month
+                        ) THEN (
+                            SELECT COALESCE(SUM(tx.transaction_amount), 0)
+                            FROM payment_transactions tx
+                            WHERE tx.teacher_id = payments.teacher_id
+                              AND tx.student_id = payments.student_id
+                              AND tx.year = payments.year
+                              AND tx.month = payments.month
+                        )
+                        WHEN COALESCE(is_paid, 0) = 1 AND COALESCE(paid_amount, 0) <= 0
+                            THEN MAX(COALESCE(amount, 0), 0)
+                        ELSE MAX(COALESCE(paid_amount, 0), 0)
+                    END
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE payments
+                    SET is_paid = CASE
+                        WHEN amount > 0 AND paid_amount >= amount THEN 1
+                        ELSE 0
+                    END,
+                    paid_at = CASE
+                        WHEN amount > 0 AND paid_amount >= amount THEN paid_at
+                        ELSE NULL
+                    END
+                    """.trimIndent()
+                )
             }
         }
 

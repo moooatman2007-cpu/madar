@@ -94,7 +94,10 @@ object PaymentReceiptPdfGenerator {
             drawText(canvas, row.first, PAGE_WIDTH - MARGIN - 14f, rowY, 12f, muted, true)
             drawText(canvas, row.second, MARGIN + 14f, rowY, 13f, color, false)
             if (index != rows.lastIndex) {
-                val separator = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = line; strokeWidth = 1f }
+                val separator = Paint(Paint.ANTI_ALIAS_FLAG).also { paint ->
+                    paint.setColor(line)
+                    paint.setStrokeWidth(1f)
+                }
                 canvas.drawLine(MARGIN.toFloat(), rowY + 18f, PAGE_WIDTH - MARGIN.toFloat(), rowY + 18f, separator)
             }
         }
