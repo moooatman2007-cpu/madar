@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.PaymentReceipt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,10 +17,7 @@ import java.util.Locale
 data class PaymentReceiptPdfData(
     val studentName: String,
     val teacherName: String,
-    val transaction: LessonPaymentTransaction,
-    val dueAmount: Double,
-    val currentRemainingAmount: Double,
-    val officialReceipt: PaymentReceipt? = null
+    val receipt: PaymentReceipt
 )
 
 object PaymentReceiptPdfExporter {
@@ -32,6 +28,7 @@ object PaymentReceiptPdfExporter {
         withContext(Dispatchers.IO) {
             val document = PdfDocument()
             try {
+                val receipt = data.receipt
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
                 val page = document.startPage(pageInfo)
                 val canvas = page.canvas
@@ -60,6 +57,7 @@ object PaymentReceiptPdfExporter {
                 val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.DKGRAY
                     textSize = 11f
+                    textAlign = Paint.Align.CENTER
                 }
                 val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.LTGRAY
@@ -67,14 +65,14 @@ object PaymentReceiptPdfExporter {
                 }
 
                 canvas.drawText("إيصال تحصيل - منصة مدار", PAGE_WIDTH / 2f, 82f, title)
-                canvas.drawText("رقم الإيصال: ${data.officialReceipt?.receiptNumber ?: data.transaction.transactionId}", 535f, 135f, heading)
+                canvas.drawText("رقم الإيصال: ${receipt.receiptNumber}", 535f, 135f, heading)
                 canvas.drawText("اسم الطالب: ${data.studentName}", 535f, 175f, heading)
                 canvas.drawText("اسم المدرس: ${data.teacherName.ifBlank { "مدرس مدار" }}", 535f, 205f, heading)
-                canvas.drawText("الفترة: ${data.transaction.month}/${data.transaction.year}", 535f, 235f, heading)
-                canvas.drawText("تاريخ التحصيل: ${data.transaction.paidAt}", 535f, 265f, heading)
+                canvas.drawText("الفترة: ${receipt.month}/${receipt.year}", 535f, 235f, heading)
+                canvas.drawText("تاريخ التحصيل: ${receipt.paidAt}", 535f, 265f, heading)
                 canvas.drawLine(55f, 290f, 540f, 290f, line)
 
-                val method = when (data.transaction.paymentMethod) {
+                val method = when (receipt.paymentMethod) {
                     "cash" -> "نقدي"
                     "bank_transfer" -> "تحويل بنكي"
                     "mobile_wallet" -> "محفظة إلكترونية"
@@ -86,27 +84,28 @@ object PaymentReceiptPdfExporter {
                     canvas.drawText(amountText, 70f, y, value)
                     y += 42f
                 }
-                row("قيمة الدفعة الحالية", money(data.transaction.amount) + " ج.م")
-                row("إجمالي المستحق الشهري", money(data.officialReceipt?.dueAmount ?: data.dueAmount) + " ج.م")
-                val paidToDate = data.officialReceipt?.totalPaidToDate
-                    ?: data.transaction.balanceAfter?.let { ((data.officialReceipt?.dueAmount ?: data.dueAmount) - it).coerceAtLeast(0.0) }
-                row("إجمالي المدفوع حتى هذا الإيصال", paidToDate?.let { money(it) + " ج.م" } ?: "غير متاح")
-                row(
-                    "المتبقي بعد هذه الدفعة (وقت التحصيل)",
-                    (data.officialReceipt?.balanceAfter ?: data.transaction.balanceAfter)?.let { money(it) + " ج.م" } ?: "غير متاح"
-                )
-                row("المتبقي الحالي", money(data.officialReceipt?.currentRemainingAmount ?: data.currentRemainingAmount) + " ج.م")
+                row("قيمة الدفعة الحالية", money(receipt.transactionAmount) + " ج.م")
+                row("إجمالي المستحق الشهري", money(receipt.dueAmount) + " ج.م")
+                row("إجمالي المدفوع حتى هذا الإيصال", money(receipt.totalPaidToDate) + " ج.م")
+                row("المتبقي بعد هذه الدفعة (وقت التحصيل)", money(receipt.balanceAfter) + " ج.م")
+                row("المتبقي الحالي", money(receipt.currentRemainingAmount) + " ج.م")
                 row("طريقة الدفع", method)
 
-                if (!data.transaction.note.isNullOrBlank()) {
-                    canvas.drawText("ملاحظة: ${data.transaction.note}", 535f, y + 10f, heading)
+                if (!receipt.note.isNullOrBlank()) {
+                    canvas.drawText("ملاحظة: ${receipt.note}", 535f, y + 10f, heading)
                 }
                 canvas.drawLine(55f, 720f, 540f, 720f, line)
-                canvas.drawText("هذا الإيصال يثبت تسجيل عملية التحصيل الموضحة أعلاه.", PAGE_WIDTH / 2f, 752f, muted.apply { textAlign = Paint.Align.CENTER })
-                canvas.drawText("تم إنشاء الإيصال إلكترونيًا من تطبيق مدار للمدرس.", PAGE_WIDTH / 2f, 774f, muted)
+                canvas.drawText("هذا الإيصال يثبت تسجيل عملية التحصيل الموضحة أعلاه.", PAGE_WIDTH / 2f, 752f, muted)
+                canvas.drawText(
+                    if (receipt.isPendingSync) "إيصال محفوظ محليًا - بانتظار المزامنة"
+                    else "إيصال مؤكد من خادم مدار",
+                    PAGE_WIDTH / 2f,
+                    774f,
+                    muted
+                )
                 document.finishPage(page)
 
-                val safeId = data.transaction.transactionId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                val safeId = receipt.transactionId.replace(Regex("[^a-zA-Z0-9_-]"), "")
                 val file = File(context.cacheDir, "madar_receipt_$safeId.pdf")
                 FileOutputStream(file).use { output ->
                     document.writeTo(output)
