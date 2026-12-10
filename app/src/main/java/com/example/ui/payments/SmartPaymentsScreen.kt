@@ -377,8 +377,6 @@ fun SmartPaymentsScreen(
     val rowByStudent = state.rows.associateBy { it.studentId }
     val visibleRows = state.students
         .asSequence()
-        .filter { state.selectedGradeId == null || it.gradeId == state.selectedGradeId }
-        .filter { state.selectedGroupId == null || it.groupId == state.selectedGroupId }
         .filter { it.fullName.contains(state.searchQuery, ignoreCase = true) || it.studentCode.contains(state.searchQuery, ignoreCase = true) }
         .map { student ->
             rowByStudent[student.studentId] ?: PaymentCollectionRow(
@@ -394,6 +392,10 @@ fun SmartPaymentsScreen(
                 month = state.month
             )
         }
+        // Prefer the grade/group snapshot captured with the monthly obligation.
+        // This keeps old collection statements visible after a student transfers groups.
+        .filter { state.selectedGradeId == null || it.gradeId == state.selectedGradeId }
+        .filter { state.selectedGroupId == null || it.groupId == state.selectedGroupId }
         .filter { !state.overdueOnly || it.isOverdue }
         .sortedBy { it.fullName }
         .toList()
