@@ -106,6 +106,78 @@ class LessonPaymentTest {
     }
 
     @Test
+    fun testGroupBatchCollectionOnlyRecordsSelectedPayers() = runTest {
+        val groupId = "group_collection_1"
+        val year = 2026
+        val month = 12
+        val dues = paymentRepo.setMonthlyPaymentDues(
+            groupId,
+            year,
+            month,
+            listOf(
+                com.example.core.model.MonthlyPaymentDueItem("payer_1", 100.0),
+                com.example.core.model.MonthlyPaymentDueItem("payer_2", 100.0),
+                com.example.core.model.MonthlyPaymentDueItem("not_paid", 100.0)
+            )
+        )
+        assertTrue(dues.isSuccess)
+
+        val batch = paymentRepo.recordBatchPayments(
+            groupId,
+            year,
+            month,
+            listOf(
+                com.example.core.model.BatchPaymentItem("payer_1", 100.0, 40.0, "cash"),
+                com.example.core.model.BatchPaymentItem("payer_2", 100.0, 100.0, "bank_transfer")
+            )
+        )
+        assertTrue(batch.isSuccess)
+        assertEquals(2, batch.getOrThrow().transactionCount)
+        assertEquals(140.0, batch.getOrThrow().totalCollected, 0.001)
+
+        val first = paymentRepo.getPaymentForStudent("payer_1", year, month)!!
+        val second = paymentRepo.getPaymentForStudent("payer_2", year, month)!!
+        val third = paymentRepo.getPaymentForStudent("not_paid", year, month)!!
+        assertEquals(40.0, first.paidAmount, 0.001)
+        assertEquals(60.0, first.remainingAmount, 0.001)
+        assertTrue(second.isPaid)
+        assertEquals(0.0, third.paidAmount, 0.001)
+        assertEquals(100.0, third.remainingAmount, 0.001)
+        assertEquals(2, paymentRepo.getPaymentTransactions("payer_1", year, month).size +
+            paymentRepo.getPaymentTransactions("payer_2", year, month).size)
+        assertTrue(paymentRepo.getPaymentTransactions("not_paid", year, month).isEmpty())
+    }
+
+    @Test
+    fun testInvalidGroupBatchIsAtomicAndDoesNotPartiallyWrite() = runTest {
+        val year = 2026
+        val month = 12
+        paymentRepo.setMonthlyPaymentDues(
+            "group_atomic",
+            year,
+            month,
+            listOf(
+                com.example.core.model.MonthlyPaymentDueItem("atomic_1", 50.0),
+                com.example.core.model.MonthlyPaymentDueItem("atomic_2", 50.0)
+            )
+        )
+        val result = paymentRepo.recordBatchPayments(
+            "group_atomic",
+            year,
+            month,
+            listOf(
+                com.example.core.model.BatchPaymentItem("atomic_1", 50.0, 25.0, "cash"),
+                com.example.core.model.BatchPaymentItem("atomic_2", 50.0, 80.0, "cash")
+            )
+        )
+        assertTrue(result.isFailure)
+        assertEquals(0.0, paymentRepo.getPaymentForStudent("atomic_1", year, month)!!.paidAmount, 0.001)
+        assertEquals(0.0, paymentRepo.getPaymentForStudent("atomic_2", year, month)!!.paidAmount, 0.001)
+        assertTrue(paymentRepo.getPaymentTransactions("atomic_1", year, month).isEmpty())
+        assertTrue(paymentRepo.getPaymentTransactions("atomic_2", year, month).isEmpty())
+    }
+
+    @Test
     fun testPartialAndRepeatedPaymentsPreserveLedger() = runTest {
         val studentId = "student_toggle_01"
         val year = 2026
