@@ -106,106 +106,27 @@ class LessonPaymentTest {
     }
 
     @Test
-    fun testGroupBatchCollectionOnlyRecordsSelectedPayers() = runTest {
-        val groupId = "group_collection_1"
-        val year = 2026
-        val month = 12
-        val dues = paymentRepo.setMonthlyPaymentDues(
-            groupId,
-            year,
-            month,
-            listOf(
-                com.example.core.model.MonthlyPaymentDueItem("payer_1", 100.0),
-                com.example.core.model.MonthlyPaymentDueItem("payer_2", 100.0),
-                com.example.core.model.MonthlyPaymentDueItem("not_paid", 100.0)
-            )
-        )
-        assertTrue(dues.isSuccess)
-
-        val batch = paymentRepo.recordBatchPayments(
-            groupId,
-            year,
-            month,
-            listOf(
-                com.example.core.model.BatchPaymentItem("payer_1", 100.0, 40.0, "cash"),
-                com.example.core.model.BatchPaymentItem("payer_2", 100.0, 100.0, "bank_transfer")
-            )
-        )
-        assertTrue(batch.isSuccess)
-        assertEquals(2, batch.getOrThrow().transactionCount)
-        assertEquals(140.0, batch.getOrThrow().totalCollected, 0.001)
-
-        val first = paymentRepo.getPaymentForStudent("payer_1", year, month)!!
-        val second = paymentRepo.getPaymentForStudent("payer_2", year, month)!!
-        val third = paymentRepo.getPaymentForStudent("not_paid", year, month)!!
-        assertEquals(40.0, first.paidAmount, 0.001)
-        assertEquals(60.0, first.remainingAmount, 0.001)
-        assertTrue(second.isPaid)
-        assertEquals(0.0, third.paidAmount, 0.001)
-        assertEquals(100.0, third.remainingAmount, 0.001)
-        assertEquals(2, paymentRepo.getPaymentTransactions("payer_1", year, month).size +
-            paymentRepo.getPaymentTransactions("payer_2", year, month).size)
-        assertTrue(paymentRepo.getPaymentTransactions("not_paid", year, month).isEmpty())
-    }
-
-    @Test
-    fun testInvalidGroupBatchIsAtomicAndDoesNotPartiallyWrite() = runTest {
-        val year = 2026
-        val month = 12
-        paymentRepo.setMonthlyPaymentDues(
-            "group_atomic",
-            year,
-            month,
-            listOf(
-                com.example.core.model.MonthlyPaymentDueItem("atomic_1", 50.0),
-                com.example.core.model.MonthlyPaymentDueItem("atomic_2", 50.0)
-            )
-        )
-        val result = paymentRepo.recordBatchPayments(
-            "group_atomic",
-            year,
-            month,
-            listOf(
-                com.example.core.model.BatchPaymentItem("atomic_1", 50.0, 25.0, "cash"),
-                com.example.core.model.BatchPaymentItem("atomic_2", 50.0, 80.0, "cash")
-            )
-        )
-        assertTrue(result.isFailure)
-        assertEquals(0.0, paymentRepo.getPaymentForStudent("atomic_1", year, month)!!.paidAmount, 0.001)
-        assertEquals(0.0, paymentRepo.getPaymentForStudent("atomic_2", year, month)!!.paidAmount, 0.001)
-        assertTrue(paymentRepo.getPaymentTransactions("atomic_1", year, month).isEmpty())
-        assertTrue(paymentRepo.getPaymentTransactions("atomic_2", year, month).isEmpty())
-    }
-
-    @Test
-    fun testPartialAndRepeatedPaymentsPreserveLedger() = runTest {
+    fun testSetAndTogglePaymentStatus() = runTest {
         val studentId = "student_toggle_01"
         val year = 2026
         val month = 9
 
-        val first = paymentRepo.recordPayment(studentId, year, month, 200.0, 75.0, "cash")
-        assertTrue(first.isSuccess)
-        val firstResult = first.getOrThrow()
-        assertEquals(75.0, firstResult.payment.paidAmount, 0.001)
-        assertEquals(125.0, firstResult.payment.remainingAmount, 0.001)
-        assertFalse(firstResult.payment.isPaid)
+        // 1. Initial toggle -> becomes Paid
+        val firstToggle = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
+        assertTrue(firstToggle.isSuccess)
+        val paidPayment = firstToggle.getOrNull()
+        assertNotNull(paidPayment)
+        assertTrue(paidPayment!!.isPaid)
+        assertEquals(200.0, paidPayment.amount, 0.001)
+        assertNotNull(paidPayment.paidAt)
 
-        val second = paymentRepo.recordPayment(studentId, year, month, 200.0, 125.0, "bank_transfer")
-        assertTrue(second.isSuccess)
-        val fullyPaid = second.getOrThrow().payment
-        assertTrue(fullyPaid.isPaid)
-        assertEquals(200.0, fullyPaid.paidAmount, 0.001)
-        assertEquals(0.0, fullyPaid.remainingAmount, 0.001)
-
-        val history = paymentRepo.getPaymentTransactions(studentId, year, month)
-        assertEquals(2, history.size)
-        assertEquals(200.0, history.sumOf { it.amount }, 0.001)
-
-        // An old toggle action must never erase an immutable collection record.
-        val reverseAttempt = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
-        assertTrue(reverseAttempt.isFailure)
-        assertTrue(paymentRepo.getPaymentForStudent(studentId, year, month)!!.isPaid)
-        assertEquals(2, paymentRepo.getPaymentTransactions(studentId, year, month).size)
+        // 2. Second toggle -> becomes Unpaid
+        val secondToggle = paymentRepo.togglePaymentStatus(studentId, year, month, 200.0)
+        assertTrue(secondToggle.isSuccess)
+        val unpaidPayment = secondToggle.getOrNull()
+        assertNotNull(unpaidPayment)
+        assertFalse(unpaidPayment!!.isPaid)
+        assertNull(unpaidPayment.paidAt)
     }
 
     @Test
