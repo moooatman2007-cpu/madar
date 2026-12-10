@@ -120,7 +120,8 @@ class OutboxSyncWorker(
             ) {
                 val paymentRequest = runCatching {
                     json.decodeFromString<RecordLessonPaymentRequest>(op.payload)
-                }.getOrElse {
+                }.getOrNull()
+                if (paymentRequest == null) {
                     dao.updateOperation(op.copy(status = "FAILED", lastError = "Invalid queued payment payload"))
                     blockedEntities.add(entityKey)
                     continue
