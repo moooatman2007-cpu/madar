@@ -7,15 +7,18 @@ import com.example.core.model.Attendance
 import com.example.core.model.AttendanceStatus
 import com.example.core.model.Exam
 import com.example.core.model.LessonPayment
+import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.Recitation
 import com.example.core.model.Student
 import com.example.data.local.dao.AttendanceDao
 import com.example.data.local.dao.ExamDao
 import com.example.data.local.dao.PaymentDao
+import com.example.data.local.dao.PaymentTransactionDao
 import com.example.data.local.dao.RecitationDao
 import com.example.data.local.dao.StudentDao
 import com.example.data.local.mapper.toDomain
 import com.example.data.local.mapper.toEntity
+import com.example.data.local.entity.PaymentTransactionEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -37,6 +40,7 @@ class AppDatabaseDaoTest {
     private lateinit var recitationDao: RecitationDao
     private lateinit var examDao: ExamDao
     private lateinit var paymentDao: PaymentDao
+    private lateinit var paymentTransactionDao: PaymentTransactionDao
     private lateinit var gradeDao: com.example.data.local.dao.GradeDao
 
     @Before
@@ -50,6 +54,7 @@ class AppDatabaseDaoTest {
         recitationDao = db.recitationDao()
         examDao = db.examDao()
         paymentDao = db.paymentDao()
+        paymentTransactionDao = db.paymentTransactionDao()
         gradeDao = db.gradeDao()
     }
 
@@ -190,6 +195,7 @@ class AppDatabaseDaoTest {
             year = 2026,
             month = 9,
             amount = 150.0,
+            paidAmount = 150.0,
             isPaid = true,
             paidAt = "2026-09-01"
         )
@@ -201,6 +207,49 @@ class AppDatabaseDaoTest {
         assertEquals("pay-1", domain.paymentId)
         assertEquals(150.0, domain.amount, 0.001)
         assertTrue(domain.isPaid)
+    }
+
+    @Test
+    fun paymentLedgerPersistsPartialBalanceAndImmutableTransactionHistory() = runBlocking {
+        val teacherId = "teacher-ledger"
+        val payment = LessonPayment(
+            paymentId = "monthly-1",
+            studentId = "student-1",
+            teacherId = teacherId,
+            year = 2026,
+            month = 12,
+            amount = 300.0,
+            paidAmount = 125.0,
+            isPaid = false
+        )
+        paymentDao.upsertSinglePayment(payment.toEntity())
+
+        val transaction = LessonPaymentTransaction(
+            transactionId = "tx-1",
+            teacherId = teacherId,
+            studentId = "student-1",
+            monthlyPaymentId = "monthly-1",
+            year = 2026,
+            month = 12,
+            amount = 125.0,
+            paymentMethod = "cash",
+            note = "دفعة أولى",
+            idempotencyKey = "idem-1",
+            paidAt = "2026-12-10T10:00:00Z",
+            createdAt = 1000L
+        )
+        paymentTransactionDao.upsert(transaction.toEntity())
+
+        val cachedPayment = paymentDao.getPaymentForStudentSync(teacherId, "student-1", 2026, 12)!!.toDomain()
+        assertEquals(125.0, cachedPayment.paidAmount, 0.001)
+        assertEquals(175.0, cachedPayment.remainingAmount, 0.001)
+        assertTrue(!cachedPayment.isPaid)
+
+        val history = paymentTransactionDao.getForStudentPeriod(teacherId, "student-1", 2026, 12)
+            .map { it.toDomain() }
+        assertEquals(1, history.size)
+        assertEquals("idem-1", history.single().idempotencyKey)
+        assertEquals(125.0, history.single().amount, 0.001)
     }
 
     @Test
