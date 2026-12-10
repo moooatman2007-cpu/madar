@@ -77,6 +77,7 @@ fun GroupPaymentCollectionDialog(
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var isReportMode by remember { mutableStateOf(initialReportMode) }
+    var paymentMethod by remember { mutableStateOf("cash") }
     var error by remember { mutableStateOf<String?>(null) }
     var reportDetails by remember { mutableStateOf<List<com.example.core.model.PaymentCollectionDetail>>(emptyList()) }
     var reportSummary by remember { mutableStateOf<List<com.example.core.model.PaymentCollectionSummary>>(emptyList()) }
@@ -204,6 +205,18 @@ fun GroupPaymentCollectionDialog(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
+                    Text("طريقة الدفع للدفعات المحددة", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("cash" to "نقدي", "bank_transfer" to "تحويل", "mobile_wallet" to "محفظة").forEach { (value, label) ->
+                            TextButton(
+                                onClick = { paymentMethod = value },
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = if (paymentMethod == value) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) { Text(if (paymentMethod == value) "✓ $label" else label) }
+                        }
+                    }
                     rows.forEach { student ->
                         val dueText = dueInputs[student.id].orEmpty()
                         val due = parseMoney(dueText)
@@ -231,7 +244,14 @@ fun GroupPaymentCollectionDialog(
                                 }
                                 OutlinedTextField(
                                     value = dueText,
-                                    onValueChange = { dueInputs[student.id] = it; error = null },
+                                    onValueChange = {
+                                        dueInputs[student.id] = it
+                                        val newDue = parseMoney(it)
+                                        if (selectedStudents[student.id] == true && newDue != null) {
+                                            amountInputs[student.id] = money((newDue - student.paid).coerceAtLeast(0.0))
+                                        }
+                                        error = null
+                                    },
                                     label = { Text("المستحق الشهري") },
                                     suffix = { Text("ج.م") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -278,7 +298,7 @@ fun GroupPaymentCollectionDialog(
                                 error = "راجع مبلغ التحصيل للطالب ${student.name}؛ يجب ألا يتجاوز المتبقي."
                                 return@Button
                             }
-                            BatchPaymentItem(student.id, due, amount)
+                            BatchPaymentItem(student.id, due, amount, paymentMethod)
                         }
                         isSaving = true
                         error = null
