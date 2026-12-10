@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.core.model.LessonPayment
 import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.PaymentReceipt
 import com.example.core.model.Student
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.Dimens
@@ -61,10 +62,11 @@ fun PaymentsTab(
     monthNameAr: String,
     monthlyPayment: LessonPayment?,
     paymentTransactions: List<LessonPaymentTransaction>,
+    paymentReceipts: List<PaymentReceipt>,
     isToggling: Boolean,
     onNavigateMonth: (Int) -> Unit,
     onRecordPayment: (Double, Double, String, String?) -> Unit,
-    onShareReceipt: (LessonPaymentTransaction) -> Unit,
+    onShareReceipt: (LessonPaymentTransaction, PaymentReceipt?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dueAmount = monthlyPayment?.amount ?: 0.0
@@ -243,7 +245,11 @@ fun PaymentsTab(
                     )
                 } else {
                     paymentTransactions.sortedByDescending { it.createdAt }.forEach { transaction ->
-                        PaymentReceiptRow(transaction, onShareReceipt)
+                        PaymentReceiptRow(
+                            transaction = transaction,
+                            receipt = paymentReceipts.firstOrNull { it.transactionId == transaction.transactionId },
+                            onShareReceipt = onShareReceipt
+                        )
                     }
                 }
             }
@@ -347,7 +353,8 @@ private fun MoneyMetric(label: String, amount: Double, modifier: Modifier = Modi
 @Composable
 private fun PaymentReceiptRow(
     transaction: LessonPaymentTransaction,
-    onShareReceipt: (LessonPaymentTransaction) -> Unit
+    receipt: PaymentReceipt?,
+    onShareReceipt: (LessonPaymentTransaction, PaymentReceipt?) -> Unit
 ) {
     val method = when (transaction.paymentMethod) {
         "cash" -> "نقدي"
@@ -365,7 +372,7 @@ private fun PaymentReceiptRow(
                 Text("دفعة بقيمة ${money(transaction.amount)} ج.م", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(method, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                IconButton(onClick = { onShareReceipt(transaction) }) {
+                IconButton(onClick = { onShareReceipt(transaction, receipt) }) {
                     Icon(Icons.Default.Share, contentDescription = "مشاركة إيصال التحصيل")
                 }
             }
@@ -374,7 +381,7 @@ private fun PaymentReceiptRow(
                 Text("ملاحظة: ${transaction.note}", style = MaterialTheme.typography.bodySmall)
             }
             Text(
-                "مرجع الإيصال: ${transaction.transactionId.take(8).uppercase(Locale.ROOT)}",
+                "رقم الإيصال: ${receipt?.receiptNumber ?: transaction.transactionId.take(8).uppercase(Locale.ROOT)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
