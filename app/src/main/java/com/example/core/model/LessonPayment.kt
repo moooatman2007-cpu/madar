@@ -42,6 +42,7 @@ data class UpsertLessonPaymentRequest(
     @SerialName("year") val year: Int,
     @SerialName("month") val month: Int,
     @SerialName("amount") val amount: Double,
+    @SerialName("paid_amount") val paidAmount: Double = 0.0,
     @SerialName("is_paid") val isPaid: Boolean,
     @SerialName("paid_at") val paidAt: String? = null
 )
