@@ -33,7 +33,8 @@ object OutboxSyncScheduler {
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "outbox_sync",
-                ExistingWorkPolicy.KEEP,
+                // Queue a follow-up worker if new Outbox rows arrive while the current worker is finishing.
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request
             )
         } catch (e: Exception) {
