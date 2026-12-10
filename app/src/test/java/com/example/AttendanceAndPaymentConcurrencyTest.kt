@@ -200,32 +200,36 @@ class AttendanceAndPaymentConcurrencyTest {
     }
 
     @Test
-    fun testPayment_concurrentWrites_sameStudentPeriod_noDuplicates() = runTest {
+    fun testPayment_concurrentPartialCollections_areSerializedAndNeverOverCollect() = runTest {
         val repo = MockPaymentRepository()
         val studentId = "student_pay_concurrent"
         val year = 2026
         val month = 9
 
-        // 20 concurrent coroutines attempting to write payment status
-        val jobs = (1..20).map { i ->
+        val due = repo.setPaymentStatus(studentId, year, month, isPaid = false, amount = 200.0)
+        assertTrue(due.isSuccess)
+
+        val jobs = (1..20).map {
             async(Dispatchers.Default) {
-                repo.setPaymentStatus(
+                repo.recordPayment(
                     studentId = studentId,
                     year = year,
                     month = month,
-                    isPaid = (i % 2 == 0),
-                    amount = 100.0 + i
+                    dueAmount = 200.0,
+                    amount = 5.0,
+                    paymentMethod = "cash"
                 )
             }
         }
-
         val results = jobs.awaitAll()
         assertTrue(results.all { it.isSuccess })
 
-        // Check storage: exactly 1 payment record exists for (student_id, year, month)
         val payments = repo.getMonthlyPayments(year, month).first()
         assertEquals(1, payments.size)
-        assertEquals(studentId, payments[0].studentId)
+        assertEquals(100.0, payments.single().paidAmount, 0.001)
+        assertEquals(100.0, payments.single().remainingAmount, 0.001)
+        assertFalse(payments.single().isPaid)
+        assertEquals(20, repo.getPaymentTransactions(studentId, year, month).size)
     }
 
     @Test
