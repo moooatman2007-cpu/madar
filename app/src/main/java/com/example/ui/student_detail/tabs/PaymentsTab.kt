@@ -48,7 +48,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.core.model.LessonPayment
-import com.example.core.model.LessonPaymentTransaction
 import com.example.core.model.PaymentReceipt
 import com.example.core.model.Student
 import com.example.ui.theme.DangerRed
@@ -61,12 +60,11 @@ fun PaymentsTab(
     student: Student,
     monthNameAr: String,
     monthlyPayment: LessonPayment?,
-    paymentTransactions: List<LessonPaymentTransaction>,
     paymentReceipts: List<PaymentReceipt>,
     isToggling: Boolean,
     onNavigateMonth: (Int) -> Unit,
     onRecordPayment: (Double, Double, String, String?) -> Unit,
-    onShareReceipt: (LessonPaymentTransaction, PaymentReceipt?) -> Unit,
+    onShareReceipt: (PaymentReceipt) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dueAmount = monthlyPayment?.amount ?: 0.0
@@ -96,26 +94,15 @@ fun PaymentsTab(
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.Spacing16, vertical = Dimens.Spacing12),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.Spacing16, vertical = Dimens.Spacing12),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = { onNavigateMonth(1) },
-                    modifier = Modifier.testTag("payments_next_month")
-                ) {
+                IconButton(onClick = { onNavigateMonth(1) }, modifier = Modifier.testTag("payments_next_month")) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الشهر التالي")
                 }
-                Text(
-                    text = monthNameAr,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                IconButton(
-                    onClick = { onNavigateMonth(-1) },
-                    modifier = Modifier.testTag("payments_prev_month")
-                ) {
+                Text(monthNameAr, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                IconButton(onClick = { onNavigateMonth(-1) }, modifier = Modifier.testTag("payments_prev_month")) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الشهر السابق")
                 }
             }
@@ -134,16 +121,12 @@ fun PaymentsTab(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(Dimens.Spacing20),
+                modifier = Modifier.fillMaxWidth().padding(Dimens.Spacing20),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
+                    modifier = Modifier.size(58.dp).clip(CircleShape)
                         .background(if (isPaid) EmeraldGreen else if (isPartial) Color(0xFFB7791F) else DangerRed)
                 ) {
                     Icon(
@@ -172,10 +155,7 @@ fun PaymentsTab(
                 Spacer(Modifier.height(Dimens.Spacing4))
                 Text("الطالب: ${student.fullName}", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(Dimens.Spacing16))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MoneyMetric("المستحق", dueAmount, Modifier.weight(1f))
                     MoneyMetric("المدفوع", paidAmount, Modifier.weight(1f))
                     MoneyMetric("المتبقي", remainingAmount, Modifier.weight(1f))
@@ -190,24 +170,14 @@ fun PaymentsTab(
                     },
                     enabled = !isToggling && remainingAmount > 0.0001,
                     shape = RoundedCornerShape(Dimens.Radius16),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("record_partial_payment_button")
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("record_partial_payment_button")
                 ) {
                     if (isToggling) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
+                        CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                     } else {
                         Icon(Icons.Default.Payments, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (paidAmount > 0.0) "تسجيل دفعة جديدة" else "تسجيل أول دفعة",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(if (paidAmount > 0.0) "تسجيل دفعة جديدة" else "تسجيل أول دفعة", fontWeight = FontWeight.Bold)
                     }
                 }
                 if (dueAmount <= 0.0) {
@@ -235,21 +205,17 @@ fun PaymentsTab(
                     Spacer(Modifier.width(8.dp))
                     Text("سجل الدفعات والإيصالات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    Text(paymentTransactions.size.toString(), style = MaterialTheme.typography.labelLarge)
+                    Text(paymentReceipts.size.toString(), style = MaterialTheme.typography.labelLarge)
                 }
-                if (paymentTransactions.isEmpty()) {
+                if (paymentReceipts.isEmpty()) {
                     Text(
                         "لا توجد دفعات مسجلة لهذا الشهر حتى الآن.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 } else {
-                    paymentTransactions.sortedByDescending { it.createdAt }.forEach { transaction ->
-                        PaymentReceiptRow(
-                            transaction = transaction,
-                            receipt = paymentReceipts.firstOrNull { it.transactionId == transaction.transactionId },
-                            onShareReceipt = onShareReceipt
-                        )
+                    paymentReceipts.sortedByDescending { it.paidAt }.forEach { receipt ->
+                        PaymentReceiptRow(receipt, onShareReceipt)
                     }
                 }
             }
@@ -289,9 +255,7 @@ fun PaymentsTab(
                                     colors = ButtonDefaults.textButtonColors(
                                         contentColor = if (method == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                ) {
-                                    Text(if (method == value) "✓ $label" else label)
-                                }
+                                ) { Text(if (method == value) "✓ $label" else label) }
                             }
                     }
                     OutlinedTextField(
@@ -301,9 +265,7 @@ fun PaymentsTab(
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 2
                     )
-                    validationError?.let {
-                        Text(it, color = DangerRed, style = MaterialTheme.typography.bodySmall)
-                    }
+                    validationError?.let { Text(it, color = DangerRed, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {
@@ -327,9 +289,7 @@ fun PaymentsTab(
                 ) { Text("حفظ الدفعة") }
             },
             dismissButton = {
-                TextButton(onClick = { showDialog = false }, enabled = !isToggling) {
-                    Text("إلغاء")
-                }
+                TextButton(onClick = { showDialog = false }, enabled = !isToggling) { Text("إلغاء") }
             }
         )
     }
@@ -338,8 +298,7 @@ fun PaymentsTab(
 @Composable
 private fun MoneyMetric(label: String, amount: Double, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier.clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
             .padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -351,12 +310,8 @@ private fun MoneyMetric(label: String, amount: Double, modifier: Modifier = Modi
 }
 
 @Composable
-private fun PaymentReceiptRow(
-    transaction: LessonPaymentTransaction,
-    receipt: PaymentReceipt?,
-    onShareReceipt: (LessonPaymentTransaction, PaymentReceipt?) -> Unit
-) {
-    val method = when (transaction.paymentMethod) {
+private fun PaymentReceiptRow(receipt: PaymentReceipt, onShareReceipt: (PaymentReceipt) -> Unit) {
+    val method = when (receipt.paymentMethod) {
         "cash" -> "نقدي"
         "bank_transfer" -> "تحويل بنكي"
         "mobile_wallet" -> "محفظة إلكترونية"
@@ -369,22 +324,25 @@ private fun PaymentReceiptRow(
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("دفعة بقيمة ${money(transaction.amount)} ج.م", fontWeight = FontWeight.Bold)
+                Text("دفعة بقيمة ${money(receipt.transactionAmount)} ج.م", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(method, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                IconButton(onClick = { onShareReceipt(transaction, receipt) }) {
+                IconButton(onClick = { onShareReceipt(receipt) }) {
                     Icon(Icons.Default.Share, contentDescription = "مشاركة إيصال التحصيل")
                 }
             }
-            Text("التاريخ: ${transaction.paidAt}", style = MaterialTheme.typography.bodySmall)
-            if (!transaction.note.isNullOrBlank()) {
-                Text("ملاحظة: ${transaction.note}", style = MaterialTheme.typography.bodySmall)
-            }
+            Text("رقم الإيصال: ${receipt.receiptNumber}", style = MaterialTheme.typography.labelMedium)
+            Text("التاريخ: ${receipt.paidAt}", style = MaterialTheme.typography.bodySmall)
             Text(
-                "رقم الإيصال: ${receipt?.receiptNumber ?: transaction.transactionId.take(8).uppercase(Locale.ROOT)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                "المتبقي بعد الدفعة: ${money(receipt.balanceAfter)} ج.م",
+                style = MaterialTheme.typography.bodySmall
             )
+            Text(
+                if (receipt.isPendingSync) "محفوظ محليًا بانتظار المزامنة" else "إيصال مؤكد من الخادم",
+                color = if (receipt.isPendingSync) Color(0xFF8A5A0A) else Color(0xFF047857),
+                style = MaterialTheme.typography.labelSmall
+            )
+            if (!receipt.note.isNullOrBlank()) Text("ملاحظة: ${receipt.note}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
