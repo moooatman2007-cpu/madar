@@ -432,8 +432,25 @@ class SupabasePaymentRepository(
             null
         }
 
+        val unsyncedOperations = outboxDao?.getUnsyncedOperationsForTeacher(teacherId).orEmpty()
+        val pendingTransactionIds = unsyncedOperations
+            .asSequence()
+            .filter { it.entityType == "PAYMENT_TRANSACTION" }
+            .map { it.entityId }
+            .toSet()
+        val pendingBatchIds = unsyncedOperations
+            .asSequence()
+            .filter { it.entityType == "PAYMENT_BATCH" }
+            .map { it.entityId }
+            .toSet()
+        val canReadOutbox = outboxDao != null
         val local = transactionDao?.getForStudentPeriod(teacherId, studentId, year, month)
-            ?.map { it.toReceipt(isPendingSync = true) }.orEmpty()
+            ?.map { transaction ->
+                val pending = !canReadOutbox ||
+                    transaction.transactionId in pendingTransactionIds ||
+                    transaction.collectionBatchId?.let { it in pendingBatchIds } == true
+                transaction.toReceipt(isPendingSync = pending)
+            }.orEmpty()
         if (remote == null) return@withContext local.sortedByDescending { it.paidAt }
 
         val remoteIds = remote.map { it.transactionId }.toSet()
