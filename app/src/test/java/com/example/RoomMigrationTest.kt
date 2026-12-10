@@ -294,7 +294,7 @@ class RoomMigrationTest {
 
         // Step 2: Open with Room V5 using MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, and MIGRATION_4_5
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
             .build()
 
         // Verify V1 data is 100% preserved
@@ -318,6 +318,8 @@ class RoomMigrationTest {
         val payments = roomDb.paymentDao().getPaymentsByStudentSync("t1", "s1")
         assertEquals(1, payments.size)
         assertEquals(200.0, payments[0].amount, 0.01)
+        assertEquals(200.0, payments[0].paidAmount, 0.01)
+        assertTrue(payments[0].isPaid)
 
         // Step 3: Verify outbox_operations table exists and can be written/read
         val outboxOp = OutboxEntity(
@@ -348,7 +350,7 @@ class RoomMigrationTest {
         v1Db.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
             .build()
 
         // Trigger open
@@ -383,7 +385,7 @@ class RoomMigrationTest {
 
         // Step 2: Open with Room V5 using MIGRATION_3_4 and MIGRATION_4_5
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .addMigrations(AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
             .build()
 
         // Verify Student data is 100% preserved
@@ -573,7 +575,7 @@ class RoomMigrationTest {
 
         // Step 2: Open with Room V5 using MIGRATION_4_5
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8)
             .build()
 
         // Step 3: Verify student data is completely preserved
