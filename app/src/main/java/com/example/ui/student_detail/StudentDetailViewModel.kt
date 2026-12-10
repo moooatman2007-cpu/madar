@@ -13,7 +13,7 @@ import com.example.core.model.Grade
 import com.example.core.model.Homework
 import com.example.core.model.HomeworkStatus
 import com.example.core.model.LessonPayment
-import com.example.core.model.LessonPaymentTransaction
+import com.example.core.model.PaymentCollectionRow
 import com.example.core.model.PaymentReceipt
 import com.example.core.model.Recitation
 import com.example.core.model.RecitationSummary
@@ -81,7 +81,6 @@ data class StudentDetailUiState(
 
     // Payment State
     val monthlyPayment: LessonPayment? = null,
-    val paymentTransactions: List<LessonPaymentTransaction> = emptyList(),
     val paymentReceipts: List<PaymentReceipt> = emptyList(),
     val isPaymentPaid: Boolean = false,
     val isTogglingPayment: Boolean = false,
@@ -463,12 +462,10 @@ class StudentDetailViewModel(
                 // Load Monthly Payment
                 launch {
                     val payment = paymentRepository.getPaymentForStudent(studentId, year, month)
-                    val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
-                    val receipts = paymentRepository.getPaymentReceipts(studentId, year, month)
+                    val receipts = paymentRepository.getReceipts(studentId, year, month)
                     _uiState.update {
                         it.copy(
                             monthlyPayment = payment,
-                            paymentTransactions = transactions,
                             paymentReceipts = receipts,
                             isPaymentPaid = payment?.isPaid ?: false
                         )
@@ -488,43 +485,77 @@ class StudentDetailViewModel(
 
     fun recordPayment(dueAmount: Double, amount: Double, paymentMethod: String, note: String?) {
         if (_uiState.value.isTogglingPayment) return
-        val studentId = _uiState.value.student?.studentId ?: return
-        val year = _uiState.value.selectedYear
-        val month = _uiState.value.selectedMonth
+        val current = _uiState.value
+        val student = current.student ?: return
+        if (!dueAmount.isFinite() || dueAmount <= 0.0 || !amount.isFinite() || amount <= 0.0) {
+            viewModelScope.launch { _events.emit(StudentDetailEvent.ShowMessage("أدخل مبلغًا صحيحًا أكبر من صفر.")) }
+            return
+        }
         _uiState.update { it.copy(isTogglingPayment = true) }
 
         viewModelScope.launch {
             try {
+                var row = paymentRepository.getCollectionDetails(current.selectedYear, current.selectedMonth)
+                    .firstOrNull { it.studentId == student.studentId }
+
+                // A due record is created only when no payment/collection row exists yet.
+                if (row == null && current.monthlyPayment == null) {
+                    val dueResult = paymentRepository.setPaymentStatus(
+                        studentId = student.studentId,
+                        year = current.selectedYear,
+                        month = current.selectedMonth,
+                        isPaid = false,
+                        amount = dueAmount
+                    )
+                    if (dueResult.isFailure) {
+                        _events.emit(StudentDetailEvent.ShowMessage(
+                            dueResult.exceptionOrNull()?.message ?: "تعذر تسجيل المستحق الشهري."
+                        ))
+                        return@launch
+                    }
+                    row = paymentRepository.getCollectionDetails(current.selectedYear, current.selectedMonth)
+                        .firstOrNull { it.studentId == student.studentId }
+                }
+
+                if (row == null) {
+                    _events.emit(StudentDetailEvent.ShowMessage("لم يتم العثور على مستحق شهري لهذا الطالب. افتح تحصيل المجموعة وأعد تحديد المستحق."))
+                    return@launch
+                }
+                if (kotlin.math.abs(row.dueAmount - dueAmount) > 0.001 && row.paidAmount > 0.0) {
+                    _events.emit(StudentDetailEvent.ShowMessage("لا يمكن تغيير قيمة الاشتراك بعد تسجيل دفعات؛ عدّل المستحق من شاشة المجموعة بعد مراجعة السجل."))
+                    return@launch
+                }
                 val result = paymentRepository.recordPayment(
-                    studentId = studentId,
-                    year = year,
-                    month = month,
-                    dueAmount = dueAmount,
+                    row = row,
                     amount = amount,
                     paymentMethod = paymentMethod,
                     note = note
                 )
                 if (result.isSuccess) {
-                    val saved = result.getOrThrow()
-                    val transactions = paymentRepository.getPaymentTransactions(studentId, year, month)
-                    val receipts = paymentRepository.getPaymentReceipts(studentId, year, month)
+                    val receipt = result.getOrThrow()
+                    val payment = paymentRepository.getPaymentForStudent(
+                        student.studentId, current.selectedYear, current.selectedMonth
+                    )
+                    val receipts = paymentRepository.getReceipts(
+                        student.studentId, current.selectedYear, current.selectedMonth
+                    )
                     _uiState.update {
                         it.copy(
-                            monthlyPayment = saved.payment,
-                            paymentTransactions = transactions,
+                            monthlyPayment = payment,
                             paymentReceipts = receipts,
-                            isPaymentPaid = saved.payment.isPaid
+                            isPaymentPaid = payment?.isPaid ?: false
                         )
                     }
-                    val message = if (saved.queuedOffline) {
-                        "تم حفظ الدفعة محليًا بأمان، وستتم مزامنتها عند عودة الإنترنت."
+                    val message = if (receipt.isPendingSync) {
+                        "تم حفظ الدفعة محليًا؛ ستتم مزامنتها تلقائيًا عند عودة الإنترنت."
                     } else {
-                        "تم تسجيل الدفعة بنجاح. المتبقي: ${String.format(java.util.Locale.US, "%.2f", saved.payment.remainingAmount)}"
+                        "تم تسجيل الدفعة. رقم الإيصال: ${receipt.receiptNumber}، المتبقي: ${String.format(Locale.US, "%.2f", receipt.balanceAfter)} ج.م"
                     }
                     _events.emit(StudentDetailEvent.ShowMessage(message))
                 } else {
-                    val errorMessage = result.exceptionOrNull()?.message ?: "تعذر تسجيل الدفعة."
-                    _events.emit(StudentDetailEvent.ShowMessage(errorMessage))
+                    _events.emit(StudentDetailEvent.ShowMessage(
+                        result.exceptionOrNull()?.message ?: "تعذر تسجيل الدفعة."
+                    ))
                 }
             } finally {
                 _uiState.update { it.copy(isTogglingPayment = false) }
