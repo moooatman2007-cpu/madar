@@ -69,7 +69,9 @@ object ReportsExportService {
         val excused: Int,
         val attendancePercent: Double?,
         val recitationPercent: Double?,
+        val recitationTotal: Int,
         val examPercent: Double?,
+        val examTotal: Int,
         val homeworkPercent: Double?,
         val homeworkCompleted: Int,
         val homeworkTotal: Int,
@@ -208,7 +210,9 @@ object ReportsExportService {
             excused = excused,
             attendancePercent = attendance.takeIf { it.isNotEmpty() }?.let { present * 100.0 / it.size },
             recitationPercent = recs.takeIf { it.isNotEmpty() }?.let { items -> items.map { it.score / it.maxScore * 100.0 }.average() },
+            recitationTotal = recs.size,
             examPercent = exams.takeIf { it.isNotEmpty() }?.let { items -> items.map { it.score / it.maxScore * 100.0 }.average() },
+            examTotal = exams.size,
             homeworkPercent = homework.takeIf { it.isNotEmpty() }?.let { items -> items.count { it.status == HomeworkStatus.COMPLETED } * 100.0 / items.size },
             homeworkCompleted = homework.count { it.status == HomeworkStatus.COMPLETED },
             homeworkTotal = homework.size,
@@ -442,11 +446,28 @@ object ReportsExportService {
     ): ReportExportArtifact {
         val students = scopedStudentsForCurrentReport(snapshot, state)
         val metrics = students.map { calculateMetrics(snapshot, it, month, snapshot.payments) }
-        val best = metrics.filter { it.overallPercent != null }
-            .sortedByDescending { it.overallPercent }
-            .mapIndexed { index, item ->
-                listOf(index + 1, item.student.fullName, item.overallPercent ?: "", item.attendancePercent ?: "", item.recitationPercent ?: "", item.examPercent ?: "", item.homeworkPercent ?: "", item.absent)
+        val qualified = metrics.filter {
+            it.recitationTotal >= 3 && it.examTotal >= 3 && it.homeworkTotal >= 3 && it.totalSessions >= 3
+        }.sortedByDescending { it.overallPercent }
+        var rank = 0
+        var lastScore: Double? = null
+        val best = qualified.mapIndexed { index, item ->
+            val score = item.overallPercent ?: 0.0
+            if (lastScore == null || kotlin.math.abs(score - (lastScore ?: 0.0)) >= 0.001) {
+                rank = index + 1
             }
+            lastScore = score
+            listOf(rank, item.student.fullName, score, item.attendancePercent ?: "", item.recitationPercent ?: "", item.examPercent ?: "", item.homeworkPercent ?: "", item.absent)
+        }
+        val notQualified = metrics.filter { it !in qualified }.map { item ->
+            val missing = buildList {
+                if (item.recitationTotal < 3) add("تسميعات ${item.recitationTotal}/3")
+                if (item.examTotal < 3) add("امتحانات ${item.examTotal}/3")
+                if (item.homeworkTotal < 3) add("واجبات ${item.homeworkTotal}/3")
+                if (item.totalSessions < 3) add("حضور ${item.totalSessions}/3")
+            }.joinToString(" • ")
+            listOf(item.student.fullName, item.student.studentCode, missing)
+        }
         val mostAbsent = metrics.sortedWith(compareByDescending<StudentMonthMetrics> { it.absent }.thenBy { it.student.fullName })
             .map { item ->
                 listOf(item.student.fullName, item.student.studentCode, item.absent, item.totalSessions, item.attendancePercent ?: "", item.excused)
@@ -455,6 +476,7 @@ object ReportsExportService {
             context, "student_performance_${month}", "الأفضل والأكثر غيابًا",
             listOf(
                 SpreadsheetSheet("أفضل الطلاب", listOf("الترتيب", "اسم الطالب", "متوسط المؤشرات %", "الحضور %", "التسميع %", "الامتحان %", "الواجب %", "الغياب"), best),
+                SpreadsheetSheet("لم يستكملوا التقييم", listOf("اسم الطالب", "الكود", "المطلوب لاستكمال التقييم"), notQualified),
                 SpreadsheetSheet("الأكثر غيابًا", listOf("اسم الطالب", "الكود", "عدد الغياب", "الحصص المسجلة", "نسبة الحضور %", "غياب بعذر"), mostAbsent)
             )
         )

@@ -262,6 +262,33 @@ object MonthlyReportPdfExporter {
         }
         drawLeftStatic(examStr, valueTextPaint, leftColX, metricY, colWidth)
 
+        metricY += 30f
+        drawRightStatic("إنجاز الواجبات:", labelTextPaint, rightColX, metricY, colWidth)
+        val homeworkStr = if (data.homeworkTotalCount > 0) {
+            String.format(
+                Locale.ENGLISH,
+                "%d من %d (%.1f%%)",
+                data.homeworkCompletedCount,
+                data.homeworkTotalCount,
+                data.homeworkCompletionPercent ?: 0f
+            )
+        } else {
+            "لا توجد واجبات مسجلة"
+        }
+        drawLeftStatic(homeworkStr, valueTextPaint, leftColX, metricY, colWidth)
+
+        metricY += 30f
+        drawRightStatic("تحصيل الاشتراك:", labelTextPaint, rightColX, metricY, colWidth)
+        val feesStr = String.format(
+            Locale.ENGLISH,
+            "Due %.0f | Paid %.0f | Remaining %.0f EGP",
+            data.monthlyDueAmount,
+            data.monthlyPaidAmount,
+            data.monthlyRemainingAmount
+        )
+        val compactValuePaint = TextPaint(valueTextPaint).apply { textSize = 9.5f }
+        drawLeftStatic(feesStr, compactValuePaint, leftColX, metricY, colWidth)
+
         currentY += metricsBoxHeight + 20f
 
         // 4. Teacher Note Section (if present)
@@ -289,9 +316,9 @@ object MonthlyReportPdfExporter {
         // 5. Absence Details Table
         if (data.absenceList.isNotEmpty()) {
             currentY += 20f
-            drawRightStatic("أيام الغياب:", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
+            drawRightStatic("أيام الغياب (${data.absenceList.size}):", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
             currentY += 22f
-            data.absenceList.forEach { absence ->
+            data.absenceList.sortedByDescending { it.date }.take(2).forEach { absence ->
                 drawLeftStatic(absence.date, valueTextPaint, MARGIN + 15f, currentY, usableWidth)
                 currentY += 20f
             }
@@ -300,9 +327,9 @@ object MonthlyReportPdfExporter {
         // 6. Recitations Table
         if (data.recitationList.isNotEmpty()) {
             currentY += 20f
-            drawRightStatic("سجل التسميع:", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
+            drawRightStatic("سجل التسميع (${data.recitationCount}):", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
             currentY += 22f
-            data.recitationList.forEach { rec ->
+            data.recitationList.sortedByDescending { it.date }.take(2).forEach { rec ->
                 val recStr = "${rec.title}: ${rec.score} / ${rec.maxScore}"
                 drawLeftStatic(recStr, valueTextPaint, MARGIN + 15f, currentY, usableWidth)
                 currentY += 20f
@@ -312,9 +339,9 @@ object MonthlyReportPdfExporter {
         // 7. Exams Table
         if (data.examList.isNotEmpty()) {
             currentY += 20f
-            drawRightStatic("سجل الامتحانات:", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
+            drawRightStatic("سجل الامتحانات (${data.examCount}):", sectionTextPaint, PAGE_WIDTH - MARGIN, currentY, usableWidth)
             currentY += 22f
-            data.examList.forEach { exam ->
+            data.examList.sortedByDescending { it.date }.take(2).forEach { exam ->
                 val examStr = "${exam.examName}: ${exam.score} / ${exam.maxScore}"
                 drawLeftStatic(examStr, valueTextPaint, MARGIN + 15f, currentY, usableWidth)
                 currentY += 20f
