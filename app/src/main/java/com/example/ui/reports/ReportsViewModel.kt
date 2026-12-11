@@ -1416,11 +1416,14 @@ class ReportsViewModel(
         for (i in qualifiedList.indices) {
             val curr = qualifiedList[i]
             if (i > 0) {
-                val prev = qualifiedList[i - 1]
-                if (Math.abs(curr.overallScore!! - prev.overallScore!!) < 0.001) {
-                    rankedQualified.add(curr.copy(rank = prev.rank, isTied = true))
-                    if (!rankedQualified[i - 1].isTied) {
-                        rankedQualified[i - 1] = rankedQualified[i - 1].copy(isTied = true)
+                val previousCandidate = qualifiedList[i - 1]
+                val previousRanked = rankedQualified[i - 1]
+                if (Math.abs(curr.overallScore!! - previousCandidate.overallScore!!) < 0.001) {
+                    // qualifiedList contains unranked candidates (rank = 0).
+                    // Reuse the rank already assigned in rankedQualified for ties.
+                    rankedQualified.add(curr.copy(rank = previousRanked.rank, isTied = true))
+                    if (!previousRanked.isTied) {
+                        rankedQualified[i - 1] = previousRanked.copy(isTied = true)
                     }
                 } else {
                     currentRank = i + 1
