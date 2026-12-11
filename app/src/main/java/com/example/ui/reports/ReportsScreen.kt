@@ -1,5 +1,19 @@
 package com.example.ui.reports
 
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.example.util.ReportExportArtifact
+import com.example.util.ReportExportKind
+import com.example.util.ReportsExportService
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +62,89 @@ fun ReportsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var showReportExportDialog by remember { mutableStateOf(false) }
+    var isExportingReport by remember { mutableStateOf(false) }
+    var pendingSaveArtifact by remember { mutableStateOf<ReportExportArtifact?>(null) }
+
+    fun copyExportToUri(uri: Uri?) {
+        val artifact = pendingSaveArtifact
+        if (uri == null || artifact == null) {
+            pendingSaveArtifact = null
+            return
+        }
+        exportScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح ملف الحفظ.")
+                    output.use { stream ->
+                        artifact.file.inputStream().use { input -> input.copyTo(stream) }
+                    }
+                }
+                snackbarHostState.showSnackbar("تم حفظ ${artifact.title} بنجاح.")
+            } catch (error: Exception) {
+                snackbarHostState.showSnackbar("تعذر حفظ التقرير: ${error.localizedMessage ?: "خطأ غير معروف"}")
+            } finally {
+                pendingSaveArtifact = null
+            }
+        }
+    }
+
+    val pdfSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ReportsExportService.PDF_MIME),
+        ::copyExportToUri
+    )
+    val xlsxSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ReportsExportService.XLSX_MIME),
+        ::copyExportToUri
+    )
+    val zipSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ReportsExportService.ZIP_MIME),
+        ::copyExportToUri
+    )
+
+    fun exportReport(kind: ReportExportKind, save: Boolean) {
+        if (isExportingReport) return
+        showReportExportDialog = false
+        exportScope.launch {
+            isExportingReport = true
+            try {
+                val artifact = withContext(Dispatchers.IO) {
+                    ReportsExportService.generate(context, kind, uiState)
+                }
+                if (save) {
+                    pendingSaveArtifact = artifact
+                    when (artifact.mimeType) {
+                        ReportsExportService.PDF_MIME -> pdfSaveLauncher.launch(artifact.file.name)
+                        ReportsExportService.XLSX_MIME -> xlsxSaveLauncher.launch(artifact.file.name)
+                        else -> zipSaveLauncher.launch(artifact.file.name)
+                    }
+                } else {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        artifact.file
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = artifact.mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newUri(context.contentResolver, artifact.title, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, artifact.title))
+                    snackbarHostState.showSnackbar("تم تجهيز التقرير للمشاركة.")
+                }
+            } catch (error: Exception) {
+                snackbarHostState.showSnackbar(
+                    "تعذر تجهيز التقرير: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                )
+            } finally {
+                isExportingReport = false
+            }
+        }
+    }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDateRangePicker by remember { mutableStateOf(false) }
     var absenceConfirmTargets by remember { mutableStateOf<List<StudentDailyAttendance>?>(null) }
@@ -73,6 +170,9 @@ fun ReportsScreen(
             TopAppBar(
                 title = { Text("📊 التقارير والإحصائيات", fontWeight = FontWeight.Bold) },
                 actions = {
+                    IconButton(onClick = { showReportExportDialog = true }) {
+                        Icon(Icons.Default.FileDownload, contentDescription = "تصدير التقارير")
+                    }
                     IconButton(onClick = onNavigateToPaymentManagement) {
                         Icon(Icons.Default.AccountBalanceWallet, contentDescription = "إدارة التحصيل")
                     }
@@ -806,6 +906,15 @@ fun ReportsScreen(
                     Text("إلغاء")
                 }
             }
+        )
+    }
+
+    if (showReportExportDialog) {
+        ReportsExportDialog(
+            state = uiState,
+            isExporting = isExportingReport,
+            onDismiss = { showReportExportDialog = false },
+            onExport = ::exportReport
         )
     }
 
