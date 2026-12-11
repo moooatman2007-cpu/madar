@@ -734,7 +734,9 @@ class StudentDetailViewModel(
     }
 
     fun loadPendingRecitations() {
-        val currentStudentId = _uiState.value.student?.studentId ?: return
+        // The route argument is available before the async student fetch completes.
+        // Using it avoids dropping a valid request during the initial loading race.
+        val currentStudentId = _uiState.value.student?.studentId ?: studentIdArg ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPendingRecitations = true, pendingRecitationsError = null) }
             val result = notificationEventRepository.getPendingRecitations()

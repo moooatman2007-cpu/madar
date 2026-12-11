@@ -226,7 +226,7 @@ class TopStudentsFairRankingTest {
             allRecitations = recitations,
             allExams = exams,
             allHomework = homeworks,
-            allAttendance = emptyList(),
+            allAttendance = (1..3).map { makeAttendance("a$it", "s1", AttendanceStatus.PRESENT, "2026-03-0$it") },
             gradeId = "grade1",
             groupId = null,
             mode = TopStudentsMode.CLASS,
@@ -240,8 +240,9 @@ class TopStudentsFairRankingTest {
         assertEquals(100.0f, top.examAvg!!, 0.1f)
         assertEquals(100.0f, top.homeworkPercent!!, 0.1f)
 
-        // Overall score = (85 + 100 + 100) / 3 = 95.0%
-        assertEquals(95.0, top.overallScore!!, 0.1)
+        // Overall score includes recitation, exams, homework, and attendance.
+        // (85 + 100 + 100 + 100) / 4 = 96.25%.
+        assertEquals(96.25, top.overallScore!!, 0.1)
     }
 
     // 6. Homework completion percentage calculation
@@ -264,7 +265,7 @@ class TopStudentsFairRankingTest {
             allRecitations = recitations,
             allExams = exams,
             allHomework = homeworks,
-            allAttendance = emptyList(),
+            allAttendance = (1..3).map { makeAttendance("a$it", "s1", AttendanceStatus.PRESENT, "2026-03-0$it") },
             gradeId = "grade1",
             groupId = null,
             mode = TopStudentsMode.CLASS,
@@ -316,7 +317,14 @@ class TopStudentsFairRankingTest {
             allRecitations = recitations,
             allExams = exams,
             allHomework = homeworks,
-            allAttendance = emptyList(),
+            allAttendance = listOf(
+                makeAttendance("a1", "s1", AttendanceStatus.PRESENT, "2026-03-01"),
+                makeAttendance("a2", "s1", AttendanceStatus.PRESENT, "2026-03-02"),
+                makeAttendance("a3", "s1", AttendanceStatus.PRESENT, "2026-03-03"),
+                makeAttendance("a4", "s2", AttendanceStatus.PRESENT, "2026-03-01"),
+                makeAttendance("a5", "s2", AttendanceStatus.PRESENT, "2026-03-02"),
+                makeAttendance("a6", "s2", AttendanceStatus.PRESENT, "2026-03-03")
+            ),
             gradeId = "grade1",
             groupId = null,
             mode = TopStudentsMode.CLASS,

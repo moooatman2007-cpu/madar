@@ -115,11 +115,20 @@ class MultiAccountLogoutIsolationTest {
         assertEquals(1, gradeDao.getAllGradesSync(teacherAId).size)
         assertTrue(AccountSessionManager.isSessionActive(teacherAId))
 
-        // 2. Perform Manual Logout
+        // 2. Logout must be blocked while the local write is still waiting to sync.
+        val blockedLogoutResult = AccountSessionManager.logout()
+        assertTrue(blockedLogoutResult.isFailure)
+        assertEquals(1, studentDao.getAllStudentsSync(teacherAId).size)
+        assertEquals(1, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
+        assertEquals(1, gradeDao.getAllGradesSync(teacherAId).size)
+        assertTrue(AccountSessionManager.isSessionActive(teacherAId))
+
+        // Once the operation is marked synced, an explicit logout can safely clear the tenant.
+        outboxDao.updateOperation(outboxA.copy(status = "SYNCED"))
         val logoutResult = AccountSessionManager.logout()
         assertTrue(logoutResult.isSuccess)
 
-        // 3. Verify complete cleanup
+        // 3. Verify complete cleanup after safe logout.
         assertEquals(0, studentDao.getAllStudentsSync(teacherAId).size)
         assertEquals(0, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
         assertEquals(0, gradeDao.getAllGradesSync(teacherAId).size)
@@ -178,9 +187,17 @@ class MultiAccountLogoutIsolationTest {
         assertEquals(1, studentDao.getAllStudentsSync(teacherAId).size)
         assertEquals(1, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
 
-        // An explicit logout of the same teacher still wipes everything
+        // An explicit logout is blocked until the retained offline operation is synced.
         SupabaseClientProvider.mockTeacherId = teacherAId
         AccountSessionManager.setActiveTeacherId(teacherAId)
+        val blockedLogout = AccountSessionManager.logout()
+        assertTrue(blockedLogout.isFailure)
+        assertEquals(1, studentDao.getAllStudentsSync(teacherAId).size)
+        assertEquals(1, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
+
+        // After sync, explicit logout wipes the teacher's local data.
+        val retainedOperation = outboxDao.getPendingOperationsForTeacher(teacherAId).single()
+        outboxDao.updateOperation(retainedOperation.copy(status = "SYNCED"))
         assertTrue(AccountSessionManager.logout().isSuccess)
         assertEquals(0, studentDao.getAllStudentsSync(teacherAId).size)
         assertEquals(0, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
@@ -225,7 +242,7 @@ class MultiAccountLogoutIsolationTest {
      * sync and purges the pending operations so they can never be executed.
      */
     @Test
-    fun testLogoutWhileOutboxItemsExistCancelsSyncAndPurgesOperations() = runTest {
+    fun testLogoutWhileOutboxItemsExistIsBlockedAndPreservesOperations() = runTest {
         val teacherAId = "teacher_outbox_test"
         SupabaseClientProvider.mockTeacherId = teacherAId
         AccountSessionManager.setActiveTeacherId(teacherAId)
@@ -250,12 +267,13 @@ class MultiAccountLogoutIsolationTest {
 
         assertEquals(5, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
 
-        // Perform logout
-        AccountSessionManager.logout()
+        // Explicit logout must not discard unsynced operations.
+        val logoutResult = AccountSessionManager.logout()
 
-        // Verify pending operations for this teacher are 0
-        assertEquals(0, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
-        assertEquals(0, outboxDao.getAllOperations().size)
+        assertTrue(logoutResult.isFailure)
+        assertTrue(AccountSessionManager.isSessionActive(teacherAId))
+        assertEquals(5, outboxDao.getPendingOperationsForTeacher(teacherAId).size)
+        assertEquals(5, outboxDao.getAllOperations().size)
     }
 
     /**
