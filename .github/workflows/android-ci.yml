@@ -5,9 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Keep the active CI run alive when another commit is pushed.
+# New runs wait in the concurrency group instead of cancelling in-progress tests.
 concurrency:
   group: android-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   unit-tests:
