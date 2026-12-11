@@ -37,7 +37,13 @@ data class MonthlyReportPdfData(
     val examAverage: Float?,
     val examCount: Int,
     val examList: List<com.example.core.model.Exam>,
-    val teacherNote: String?
+    val teacherNote: String?,
+    val homeworkCompletedCount: Int = 0,
+    val homeworkTotalCount: Int = 0,
+    val homeworkCompletionPercent: Float? = null,
+    val monthlyDueAmount: Double = 0.0,
+    val monthlyPaidAmount: Double = 0.0,
+    val monthlyRemainingAmount: Double = 0.0
 )
 
 object MonthlyReportPdfExporter {
@@ -220,7 +226,7 @@ object MonthlyReportPdfExporter {
         currentY += 22f
 
         // Metrics Table Container
-        val metricsBoxHeight = 110f
+        val metricsBoxHeight = 170f
         val metricsBoxRect = RectF(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + metricsBoxHeight)
         canvas.drawRoundRect(metricsBoxRect, 8f, 8f, boxPaint)
         canvas.drawRoundRect(metricsBoxRect, 8f, 8f, borderPaint)

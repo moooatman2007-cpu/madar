@@ -107,13 +107,13 @@ fun ReportsScreen(
 
     fun exportReport(kind: ReportExportKind, save: Boolean) {
         if (isExportingReport) return
-        showReportExportDialog = false
         exportScope.launch {
             isExportingReport = true
             try {
                 val artifact = withContext(Dispatchers.IO) {
                     ReportsExportService.generate(context, kind, uiState)
                 }
+                showReportExportDialog = false
                 if (save) {
                     pendingSaveArtifact = artifact
                     when (artifact.mimeType) {

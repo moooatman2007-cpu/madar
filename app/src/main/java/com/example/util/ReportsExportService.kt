@@ -102,7 +102,8 @@ object ReportsExportService {
                     ?: throw IllegalStateException("اختر مجموعة أولًا.")
                 val scoped = snapshot.students.filter { it.groupId == group.id }
                 val sheets = studentWorkbookSheets(snapshot, scoped, month, includeGroupColumn = false) +
-                    attendanceDetailSheet(snapshot, scoped, month)
+                    attendanceDetailSheet(snapshot, scoped, month) +
+                    assessmentDetailsSheet(snapshot, scoped, month)
                 workbook(context, "group_report_${month}_${safeName(group.name)}", "تقرير مجموعة ${group.name}", sheets)
             }
             ReportExportKind.GRADE_WORKBOOK -> {
@@ -110,7 +111,8 @@ object ReportsExportService {
                     ?: throw IllegalStateException("اختر صفًا أولًا.")
                 val scoped = snapshot.students.filter { it.gradeId == grade.id }
                 val sheets = studentWorkbookSheets(snapshot, scoped, month, includeGroupColumn = true) +
-                    attendanceDetailSheet(snapshot, scoped, month)
+                    attendanceDetailSheet(snapshot, scoped, month) +
+                    assessmentDetailsSheet(snapshot, scoped, month)
                 workbook(context, "grade_report_${month}_${safeName(grade.name)}", "التقرير الشامل - ${grade.name}", sheets)
             }
             ReportExportKind.MONTH_COMPARISON -> createMonthComparison(context, snapshot, month)
@@ -246,7 +248,13 @@ object ReportsExportService {
             examAverage = metrics.examPercent?.toFloat(),
             examCount = exams.size,
             examList = exams,
-            teacherNote = note
+            teacherNote = note,
+            homeworkCompletedCount = metrics.homeworkCompleted,
+            homeworkTotalCount = metrics.homeworkTotal,
+            homeworkCompletionPercent = metrics.homeworkPercent?.toFloat(),
+            monthlyDueAmount = metrics.dueAmount,
+            monthlyPaidAmount = metrics.paidAmount,
+            monthlyRemainingAmount = metrics.remainingAmount
         )
         val generated = MonthlyReportPdfExporter.generateMonthlyReportPdf(context, data)
             ?: throw IllegalStateException("تعذر إنشاء PDF للطالب ${student.fullName}.")
@@ -347,6 +355,47 @@ object ReportsExportService {
         return SpreadsheetSheet("تفاصيل الحضور", listOf("التاريخ", "الطالب", "المجموعة", "الحالة", "ملاحظة"), rows)
     }
 
+    private fun assessmentDetailsSheet(
+        snapshot: Snapshot,
+        students: List<Student>,
+        month: YearMonth
+    ): SpreadsheetSheet {
+        val names = students.associate { it.studentId to it.fullName }
+        val rows = buildList<List<Any?>> {
+            snapshot.recitations
+                .filter { it.studentId in names.keys && inMonth(it.date, month) }
+                .forEach { item ->
+                    add(listOf(
+                        names[item.studentId].orEmpty(), item.date, "تسميع",
+                        item.title, item.score, item.maxScore,
+                        if (item.maxScore > 0.0) item.score / item.maxScore * 100.0 else ""
+                    ))
+                }
+            snapshot.exams
+                .filter { it.studentId in names.keys && inMonth(it.date, month) }
+                .forEach { item ->
+                    add(listOf(
+                        names[item.studentId].orEmpty(), item.date, "امتحان",
+                        item.examName, item.score, item.maxScore,
+                        if (item.maxScore > 0.0) item.score / item.maxScore * 100.0 else ""
+                    ))
+                }
+            snapshot.homework
+                .filter { it.studentId in names.keys && inMonth(it.date, month) }
+                .forEach { item ->
+                    add(listOf(
+                        names[item.studentId].orEmpty(), item.date, "واجب",
+                        item.title, item.status.labelAr, "", ""
+                    ))
+                }
+        }.sortedBy { it.getOrNull(1)?.toString().orEmpty() }
+        return SpreadsheetSheet(
+            "تفاصيل التقييمات",
+            listOf("الطالب", "التاريخ", "النوع", "العنوان", "الدرجة / الحالة", "النهاية العظمى", "النسبة %"),
+            rows
+        )
+    }
+
     private suspend fun createMonthComparison(
         context: Context,
         snapshot: Snapshot,
@@ -391,7 +440,7 @@ object ReportsExportService {
         state: ReportsUiState,
         month: YearMonth
     ): ReportExportArtifact {
-        val students = scopedStudents(snapshot, state.selectedGradeId, state.selectedGroupId)
+        val students = scopedStudentsForCurrentReport(snapshot, state)
         val metrics = students.map { calculateMetrics(snapshot, it, month, snapshot.payments) }
         val best = metrics.filter { it.overallPercent != null }
             .sortedByDescending { it.overallPercent }
@@ -417,7 +466,7 @@ object ReportsExportService {
         state: ReportsUiState,
         month: YearMonth
     ): ReportExportArtifact {
-        val students = scopedStudents(snapshot, state.selectedGradeId, state.selectedGroupId)
+        val students = scopedStudentsForCurrentReport(snapshot, state)
         val gradeNames = snapshot.grades.associate { it.id to it.name }
         val groupNames = snapshot.groups.associate { it.id to it.name }
         val rows = students.sortedBy { it.fullName }.map { student ->
@@ -496,11 +545,24 @@ object ReportsExportService {
         )
     }
 
-    private fun scopedStudents(snapshot: Snapshot, gradeId: String?, groupId: String?): List<Student> = when {
-        !groupId.isNullOrBlank() -> snapshot.students.filter { it.groupId == groupId }
-        !gradeId.isNullOrBlank() -> snapshot.students.filter { it.gradeId == gradeId }
-        else -> snapshot.students
-    }
+    private fun scopedStudentsForCurrentReport(snapshot: Snapshot, state: ReportsUiState): List<Student> =
+        when (state.selectedTab) {
+            com.example.ui.reports.ReportsTab.GROUP_DAILY -> state.selectedGroupId
+                ?.let { groupId -> snapshot.students.filter { it.groupId == groupId } }
+                ?: snapshot.students
+            com.example.ui.reports.ReportsTab.GRADE_DAILY -> state.selectedGradeId
+                ?.let { gradeId -> snapshot.students.filter { it.gradeId == gradeId } }
+                ?: snapshot.students
+            com.example.ui.reports.ReportsTab.TOP_STUDENTS -> when (state.topStudentsMode) {
+                com.example.ui.reports.TopStudentsMode.CLASS -> state.selectedGradeId
+                    ?.let { gradeId -> snapshot.students.filter { it.gradeId == gradeId } }
+                    ?: snapshot.students
+                com.example.ui.reports.TopStudentsMode.GROUP -> state.selectedGroupId
+                    ?.let { groupId -> snapshot.students.filter { it.groupId == groupId } }
+                    ?: snapshot.students
+            }
+            else -> snapshot.students
+        }
 
     private fun paymentLabel(status: String): String = when (status.uppercase()) {
         "PAID" -> "مدفوع بالكامل"
